@@ -12,8 +12,6 @@ import com.github.damontecres.wholphin.util.DolbyVisionProfile7Conversion
 import com.github.damontecres.wholphin.util.WholphinDispatchers
 import com.github.damontecres.wholphin.util.profile.MediaCodecCapabilitiesTest
 import com.github.damontecres.wholphin.util.profile.createDeviceProfile
-import com.github.damontecres.wholphin.util.profile.lokSeriesCompatActive
-import com.github.damontecres.wholphin.util.profile.lokSeriesUnsupportedRangeTypes
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -71,17 +69,10 @@ class DeviceProfileService
                                 }
                             }
                         val forceDisabledHdr =
-                            buildSet {
-                                addAll(
-                                    appPrefs.getHdrRangeTypesFor(
-                                        HdrOverrideMode.HDR_OVERRIDE_DISABLE,
-                                        newConfig.jellyfinTenEleven,
-                                    ),
-                                )
-                                if (appPrefs.lokSeriesCompatActive()) {
-                                    addAll(lokSeriesUnsupportedRangeTypes)
-                                }
-                            } - forceEnabledHdr // an explicit per-format choice in settings always wins
+                            appPrefs.getHdrRangeTypesFor(
+                                HdrOverrideMode.HDR_OVERRIDE_DISABLE,
+                                newConfig.jellyfinTenEleven,
+                            )
                         this@DeviceProfileService.deviceProfile =
                             createDeviceProfile(
                                 mediaTest = mediaCodecCapabilitiesTest,

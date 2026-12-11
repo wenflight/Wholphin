@@ -38,24 +38,8 @@ fun AppPreferences.lokSeriesCompatActive(): Boolean =
     DeviceQuirks.isHonorLokSeries && !experimentalPreferences.disableLok350Compat
 
 /**
- * Video range types that must never be direct played on these TVs.
- *
- * The Hi3751 media stack claims HDR10/HLG support but the HDR surface hand-off to HarmonyOS fails for a
- * lot of HEVC streams: the result is a black frame, a green/purple picture or a decoder error. Dolby
- * Vision is not supported at all on these panels. Letting the server tone-map these down to SDR is the
- * only reliable path, so they are reported as unsupported.
+ * Note on HDR: upstream's escape hatch for a broken HDR path is to report the range types as
+ * unsupported, which makes the server tone-map. That is not an option on a server that cannot
+ * transcode, so these TVs keep whatever the codec test reports and the HDR handling is fixed in the
+ * player instead (HDR10+ dynamic metadata is stripped, see [PlayerFactory]).
  */
-val lokSeriesUnsupportedRangeTypes: Set<String> =
-    setOf(
-        WholphinVideoRangeType.HDR10.serialName,
-        WholphinVideoRangeType.HDR10_PLUS.serialName,
-        WholphinVideoRangeType.HLG.serialName,
-        WholphinVideoRangeType.DOVI.serialName,
-        WholphinVideoRangeType.DOVI_WITH_HDR10.serialName,
-        WholphinVideoRangeType.DOVI_WITH_HLG.serialName,
-        WholphinVideoRangeType.DOVI_WITH_SDR.serialName,
-        WholphinVideoRangeType.DOVI_WITH_HDR10_PLUS.serialName,
-        WholphinVideoRangeType.DOVI_WITH_EL.serialName,
-        WholphinVideoRangeType.DOVI_WITH_EL_HDR10_PLUS.serialName,
-        WholphinVideoRangeType.DOVI_INVALID.serialName,
-    )

@@ -141,6 +141,7 @@ class PlayerFactory
                                 preferDolbyVision,
                                 convertDolbyVisionProfile7,
                                 if (lokSeriesCompat) HardwareOnlyVideoCodecSelector else null,
+                                stripHdr10PlusMetadata = lokSeriesCompat,
                             ).setEnableDecoderFallback(true)
                                 .setExtensionRendererMode(rendererMode)
 
@@ -192,11 +193,15 @@ class PlayerFactory
                                 DefaultLoadControl
                                     .Builder()
                                     .setBufferDurationsMs(
-                                        /* minBufferMs = */ 20_000,
+                                        /* minBufferMs = */ 15_000,
                                         /* maxBufferMs = */ 40_000,
                                         /* bufferForPlaybackMs = */ 1_500,
                                         /* bufferForPlaybackAfterRebufferMs = */ 3_000,
-                                    ).build(),
+                                    )
+                                    // Hard ceiling for high bitrate direct play, which is the only kind of
+                                    // playback a non-transcoding server can serve
+                                    .setTargetBufferBytes(128 * 1024 * 1024)
+                                    .build(),
                             )
                         }
                         playerBuilder
@@ -339,6 +344,12 @@ class WholphinRenderersFactory(
     private val preferDolbyVisionOverHdr10Plus: Boolean = false,
     private val convertDolbyVisionProfile7: Boolean = false,
     private val videoCodecSelector: MediaCodecSelector? = null,
+    /**
+     * Strip HDR10+ dynamic metadata so the stream is presented as plain HDR10. The Hi3751 display path
+     * has no HDR10+ handling, and feeding it the extra SEI is what turns a lot of HDR10+ titles into a
+     * black or garbled picture. Done in the player so the server never has to re-encode.
+     */
+    private val stripHdr10PlusMetadata: Boolean = false,
 ) : DefaultRenderersFactory(context) {
     @OptIn(ExperimentalApi::class)
     override fun buildVideoRenderers(
@@ -356,7 +367,7 @@ class WholphinRenderersFactory(
         val bitstreamFilters =
             buildList<BitstreamFilter> {
                 if (convertDolbyVisionProfile7) add(DolbyVisionProfile7Filter())
-                if (preferDolbyVisionOverHdr10Plus) add(Hdr10PlusMaskingFilter())
+                if (preferDolbyVisionOverHdr10Plus || stripHdr10PlusMetadata) add(Hdr10PlusMaskingFilter())
             }
         val videoCodecAdapterFactory =
             if (bitstreamFilters.isNotEmpty()) {
