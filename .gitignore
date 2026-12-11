@@ -49,7 +49,11 @@ google-services.json
 .cxx
 local.properties
 local_scripts/
-app/libs/
+app/libs/*
+# Public CI builds from damontecres/wholphin-extensions, bundled for LOK direct play
+!app/libs/lib-decoder-ffmpeg-release.aar
+!app/libs/lib-decoder-av1-release.aar
+!app/libs/wholphin-mpv-release.aar
 ffmpeg_decoder/
 app/release/
 app/debug/

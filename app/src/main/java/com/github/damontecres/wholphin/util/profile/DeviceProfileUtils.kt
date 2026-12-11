@@ -48,29 +48,6 @@ val supportedAudioCodecs =
         Codec.Audio.VORBIS,
     )
 
-/**
- * Audio codecs ExoPlayer can decode with nothing but the platform MediaCodec, i.e. without the
- * ffmpeg decoder extension (which this fork cannot fetch, see FORK_LOK350.md).
- *
- * Notably absent: AC3, E-AC3, DTS/DCA, TrueHD, MLP and ALAC. On the Honor LOK-series these show up
- * as `audio=UNSUPPORTED` in the track selection log even though the video decodes fine.
- */
-private val platformOnlyAudioCodecs =
-    setOf(
-        Codec.Audio.AAC,
-        Codec.Audio.AAC_LATM,
-        Codec.Audio.MP2,
-        Codec.Audio.MP3,
-        Codec.Audio.FLAC,
-        Codec.Audio.OPUS,
-        Codec.Audio.VORBIS,
-        Codec.Audio.PCM_ALAW,
-        Codec.Audio.PCM_MULAW,
-        Codec.Audio.PCM_S16LE,
-        Codec.Audio.PCM_S20LE,
-        Codec.Audio.PCM_S24LE,
-    )
-
 // fun createDeviceProfile(
 //    context: Context,
 //    userPreferences: UserPreferences,
@@ -109,6 +86,12 @@ fun createDeviceProfile(
 
     val allowedAudioCodecs =
         when {
+            lokAudioCompat -> {
+                // The bundled MPV/FFmpeg decoders support these regardless of the platform's
+                // incomplete AC3/E-AC3 exposure and perform any necessary stereo downmix locally.
+                supportedAudioCodecs
+            }
+
             downMixAudio -> {
                 downmixSupportedAudioCodecs
             }
@@ -124,19 +107,14 @@ fun createDeviceProfile(
             }
         }
 
-    // Without the ffmpeg extension only the platform decoders are available, so claiming AC3/E-AC3
-    // etc. here just makes the server direct play a track the device then rejects. Advertising a
-    // reduced list makes the server offer a direct stream instead: the video is copied untouched
-    // and only the audio is re-encoded, which is cheap even on a very weak NAS.
-    val directPlayAudioCodecs =
-        if (lokAudioCompat) {
-            allowedAudioCodecs.filter { it in platformOnlyAudioCodecs }.toTypedArray()
-        } else {
-            allowedAudioCodecs
-        }
+    // The LOK build now bundles the public CI builds of the ffmpeg decoder and libmpv. Advertise
+    // the full audio list again so Jellyfin serves the ORIGINAL file: MPV decodes E-AC3/DTS/etc.
+    // locally and downmixes for the TV speakers. Besides avoiding unnecessary NAS work, this keeps
+    // the original Matroska colour metadata and avoids the remux streaming failures seen on H264.
+    val directPlayAudioCodecs = allowedAudioCodecs
     val transcodeAudioCodecs =
         if (lokAudioCompat) {
-            // Keep the transcode target to what the built-in speakers can actually play back
+            // Fallback only, for a source the bundled decoders still cannot handle
             arrayOf(Codec.Audio.AAC, Codec.Audio.MP3)
         } else {
             directPlayAudioCodecs
@@ -566,38 +544,45 @@ fun createDeviceProfile(
         } - forceEnabledHdr + forceDisabledHdr
 
     val unsupportedRangeTypesHevc =
-        buildSet {
-            if (jellyfinTenEleven && !(directPlayInvalidDolbyVision && supportsHevcDolbyVision)) {
-                add(WholphinVideoRangeType.DOVI_INVALID.serialName)
-            }
+        if (lokAudioCompat) {
+            // The TV and the bundled MPV build can play these formats. Reporting them as
+            // unsupported only forces a server remux, which is the path that actually broke HDR10
+            // on this device. Preserve any explicit user exclusion below.
+            forceDisabledHdr
+        } else {
+            buildSet {
+                if (jellyfinTenEleven && !(directPlayInvalidDolbyVision && supportsHevcDolbyVision)) {
+                    add(WholphinVideoRangeType.DOVI_INVALID.serialName)
+                }
 
-            if (!supportsHevcDolbyVisionEL) {
-                if (jellyfinTenEleven) {
-                    add(WholphinVideoRangeType.DOVI_WITH_EL.serialName)
-                    if (!supportsHevcHDR10Plus && !KnownDefects.hevcDoviHdr10PlusBug) {
-                        add(WholphinVideoRangeType.DOVI_WITH_EL_HDR10_PLUS.serialName)
+                if (!supportsHevcDolbyVisionEL) {
+                    if (jellyfinTenEleven) {
+                        add(WholphinVideoRangeType.DOVI_WITH_EL.serialName)
+                        if (!supportsHevcHDR10Plus && !KnownDefects.hevcDoviHdr10PlusBug) {
+                            add(WholphinVideoRangeType.DOVI_WITH_EL_HDR10_PLUS.serialName)
+                        }
+                    }
+
+                    if (!supportsHevcDolbyVision) {
+                        add(WholphinVideoRangeType.DOVI.serialName)
+                        if (!supportsHevcHDR10) add(WholphinVideoRangeType.DOVI_WITH_HDR10.serialName)
+                        if (jellyfinTenEleven && !supportsHevcHDR10Plus && !KnownDefects.hevcDoviHdr10PlusBug) {
+                            add(WholphinVideoRangeType.DOVI_WITH_HDR10_PLUS.serialName)
+                        }
                     }
                 }
 
-                if (!supportsHevcDolbyVision) {
-                    add(WholphinVideoRangeType.DOVI.serialName)
-                    if (!supportsHevcHDR10) add(WholphinVideoRangeType.DOVI_WITH_HDR10.serialName)
-                    if (jellyfinTenEleven && !supportsHevcHDR10Plus && !KnownDefects.hevcDoviHdr10PlusBug) {
-                        add(WholphinVideoRangeType.DOVI_WITH_HDR10_PLUS.serialName)
-                    }
+                if (!supportsHevcHDR10Plus) {
+                    add(WholphinVideoRangeType.HDR10_PLUS.serialName)
+                    if (!supportsHevcHDR10) add(WholphinVideoRangeType.HDR10.serialName)
                 }
-            }
 
-            if (!supportsHevcHDR10Plus) {
-                add(WholphinVideoRangeType.HDR10_PLUS.serialName)
-                if (!supportsHevcHDR10) add(WholphinVideoRangeType.HDR10.serialName)
-            }
-
-            if (jellyfinTenEleven && KnownDefects.hevcDoviHdr10PlusBug) {
-                add(WholphinVideoRangeType.DOVI_WITH_HDR10_PLUS.serialName)
-                add(WholphinVideoRangeType.DOVI_WITH_EL_HDR10_PLUS.serialName)
-            }
-        } - forceEnabledHdr + forceDisabledHdr
+                if (jellyfinTenEleven && KnownDefects.hevcDoviHdr10PlusBug) {
+                    add(WholphinVideoRangeType.DOVI_WITH_HDR10_PLUS.serialName)
+                    add(WholphinVideoRangeType.DOVI_WITH_EL_HDR10_PLUS.serialName)
+                }
+            } - forceEnabledHdr + forceDisabledHdr
+        }
 
     // Display
     // Note: The codec profiles use a workaround to create correct behavior
@@ -670,9 +655,10 @@ fun createDeviceProfile(
         type = CodecType.VIDEO_AUDIO
 
         conditions {
-            // The LOK-series AudioFlinger refuses a multichannel PCM AudioTrack (error -38 on the
-            // built-in speakers), so multichannel audio must be downmixed by the server as well
-            ProfileConditionValue.AUDIO_CHANNELS lowerThanOrEquals if (downMixAudio || lokAudioCompat) 2 else 8
+            // MPV downmixes multichannel PCM locally for the built-in speakers, so there is no
+            // longer a reason to ask the server to remux merely because the source is 5.1/7.1.
+            // On LOK this local downmix also takes precedence over the legacy server-side option.
+            ProfileConditionValue.AUDIO_CHANNELS lowerThanOrEquals if (downMixAudio && !lokAudioCompat) 2 else 8
         }
     }
 
