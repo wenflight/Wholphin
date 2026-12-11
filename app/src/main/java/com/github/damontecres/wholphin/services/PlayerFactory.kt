@@ -174,7 +174,12 @@ class PlayerFactory
                             appPreferences.experimentalPreferences.get { disableAudioOffload } ?: false
                         val tunneling =
                             appPreferences.experimentalPreferences.get { videoTunnelingEnabled }
-                                ?: if (lokSeriesCompat) true else null
+                                ?: if (lokSeriesCompat) false else null
+                        Timber.i(
+                            "Video playback config: lokCompat=%s, tunneling=%s",
+                            lokSeriesCompat,
+                            tunneling,
+                        )
                         val trackSelector =
                             createTrackSelector(
                                 tunneling = tunneling,

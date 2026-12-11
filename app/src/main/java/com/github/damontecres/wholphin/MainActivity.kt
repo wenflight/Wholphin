@@ -409,12 +409,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Ask the system for an HDR window while HDR content is on screen.
+     * Request an HDR or default/SDR window while content is on screen.
      *
-     * Without this the window stays in SDR (colorMode defaults to COLOR_MODE_DEFAULT), and on the
-     * Hi3751 display path HDR10 content composited into an SDR window comes out with a green/grey
-     * cast. It costs nothing on devices that switch automatically, and calling it with `false` on the
-     * way out keeps the SDR UI looking right.
+     * Whether an HDR window helps is device specific. In particular the LOK compatibility path
+     * deliberately keeps the window in SDR because the Hi3751 HDR display path corrupts HDR10.
      */
     fun setHdrColorMode(enabled: Boolean) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

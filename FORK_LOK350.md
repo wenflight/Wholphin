@@ -11,17 +11,17 @@
 
 ## 这个构建改了什么
 
-0. **音频按真实解码能力上报 + MKV 重封装 + 强制立体声**（本版重点，修"Unable to get media URL"）
-   这个 CI 构建拿不到上游私有的 ffmpeg 解码扩展，所以 ExoPlayer 只能依赖系统 MediaCodec。原版 DeviceProfile 却声明支持 AC3/E-AC3/DTS/TrueHD 等编码，于是服务端放心直连，客户端选轨时发现音频 `UNSUPPORTED`，转而请求转码；服务端又不转码，最终一个 URL 都拿不到，弹出 "Unable to get media URL from the server"。
-   现在在这台电视上只声明平台真正能解的音频（AAC/MP3/FLAC/OPUS/VORBIS/PCM），其余让服务端走 **MKV + HTTP 的 Direct Stream**：视频 copy、音频转 AAC。选 MKV 而不是上游默认的 HLS+TS，是因为 ExoPlayer 对 TS 里的 HEVC 支持很差，4K 片源会卡住；MKV 还能保住内嵌字幕和拖动。
+0. **音频按真实解码能力上报 + 按编码选择重封装容器 + 强制立体声**（修"Unable to get media URL"和 H264 卡缓冲）
+   这个 CI 构建拿不到上游私有的 ffmpeg 解码扩展，所以 ExoPlayer 只能依赖系统 MediaCodec。原版 DeviceProfile 却声明支持 AC3/E-AC3/DTS/TrueHD 等编码，于是服务端放心直连，客户端选轨时发现音频 `UNSUPPORTED`，转而请求转码；服务端又不转视频，最终一个 URL 都拿不到，弹出 "Unable to get media URL from the server"。
+   现在在这台电视上只声明平台真正能解的音频（AAC/MP3/FLAC/OPUS/VORBIS/PCM），其余让服务端走 Direct Stream：视频 copy、音频转 AAC。**HEVC 使用 MKV + HTTP**（ExoPlayer 对 TS 里的 HEVC 支持差），**H264 使用 HLS + TS**（实测 H264 被切到 MKV 后会反复卡在同一时间戳，而 NAS 已高速完成 remux，因此不能再用同一条 progressive MKV 路径）。
    另外把声道数限制为 2：实测服务端按原片转成 AAC 5.1 后，海思的 AudioFlinger 创建 6 声道 PCM 轨直接报 `createTrack returned error -38`（机身喇叭只接受立体声）。
 
 1. **解码器排序**（`HiSiliconVideoCodecSelector`）
    海思/HarmonyOS 的 MediaCodec 里有两类坑：软件解码器（`c2.android.*`）常常声称支持比硬件解码器更高的 HEVC profile/level，media3 会优先选中它，结果是掉帧、卡顿甚至花屏；而同一颗芯片又把同一个编码器暴露两份——旧的 `OMX.hisi.*` 和新的 `c2.hisi.*`。OMX 是老通路，10bit HEVC 在它上面容易回填 8bit 缓冲，表现就是**发绿/发灰**。
    现在把软件解码器剔除（只在完全没有硬解时才回退），并按 `c2.* → OMX.* → 其他`、非 `.secure` 优先的顺序排序。只有某个编码格式完全没有硬解时，才退回原始候选列表。
 
-2. **HDR 内容切换到 HDR 窗口**（`MainActivity.setHdrColorMode`）
-   Android 的窗口默认是 SDR（`COLOR_MODE_DEFAULT`），HDR10 内容被合成进 SDR 窗口时，海思的显示链路会给出偏绿/发灰的画面。现在检测到 HDR10 / HDR10+ / HLG / 杜比视界的片源就请求 HDR 窗口，退出播放再切回 SDR，避免整个界面被系统映射掉。
+2. **HDR 片源保持 SDR 窗口**
+   真机对照已经收敛到 HDR10 / BT.2020 / SMPTE2084 显示通路：两部 HDR10 片绿紫花屏，而 10bit HEVC 的 SDR 片和 8bit H264 的 SDR 片颜色正常。强制请求 `COLOR_MODE_HDR` 在这台电视上反而会把内容送进有问题的 HDR 显示链路，因此兼容模式始终保持 SDR 窗口，让系统做常规的 HDR→SDR 转换。颜色可能不如真正的 HDR 输出鲜艳，但目标是先消除绿紫花屏，且不需要服务端转视频。
 
 3. **剥掉 HDR10+ 动态元数据**（`stripHdr10PlusMetadata`，复用上游的 `Hdr10PlusMaskingFilter`）
    这块屏只认 HDR10/HLG，没有 HDR10+ 通路。HDR10+ 片源的动态元数据喂给海思的显示链路，是黑屏/花屏的常见触发点之一。现在在码流层把 HDR10+ 的 SEI 剥掉，按普通 HDR10 播，**不经过服务器**。
@@ -32,8 +32,8 @@
    设置里可以在 设置 → 播放 → 实验性 里关掉这一行为（**Don't fall back to an external player**），关掉后就恢复成显示播放错误。也可以先在 设置 → 播放 → 外部播放器 里手动指定要用的播放器。
    这样做的前提是：MX Player 自带解封装和解码通路，能播这类畸形码流。
 
-5. **默认开启视频隧道（tunneling）**
-   隧道模式让解码后的帧直接交给显示层，不经过 app 的合成，在这类电视 SoC 上掉帧明显更少。仍可在 设置 → 播放 → 实验性 里手动关掉（手动设置优先于默认值）。
+5. **默认关闭视频隧道（tunneling）**
+   HDR + 隧道在这颗 SoC 上存在冲突。兼容模式现在默认关闭 tunneling，让 decoded frame 回到普通 Surface 合成路径，配合 SDR 窗口处理 HDR10 花屏。仍可在 设置 → 播放 → 实验性 里手动打开做 A/B（手动设置优先于默认值）。
 
 6. **缓冲 15s / 40s，并加 128MB 字节上限**
    直连高码率 4K 时默认 50s 的缓冲在 2GB 内存上容易触发 GC 抖动；字节上限则防止单集把大半内存吃掉。
@@ -46,8 +46,8 @@
 
 按代价从低到高排：
 
-- **先关掉 tunneling 试一次**（设置 → 播放 → 实验性）。HDR + 隧道在这颗 SoC 上是已知的冲突组合，关掉隧道往往能出画面，代价是掉帧多一点。
-- **杜比视界的片源基本无解**。P5 是 IPTPQc2 单独一层，P8/P7 的增强层这台电视也吃不下，不转码就是绿屏/黑屏，只能换片源或另存一份 SDR 版本。
+- **HDR 片先保持 tunneling 关闭并完整重装本版再测**。如果仍花屏，再到 设置 → 播放 → 实验性 手动打开 tunneling 做一次反向 A/B；播放页的新日志会明确打印实际生效的 tunneling 和 HDR 窗口决策。
+- **杜比视界的片源基本无解**。P5 是 IPTPQc2 单独一层，P8/P7 的增强层这台电视也吃不下，不转码就是绿屏/黑屏，只能换片源、另存一份 SDR 版本，或使用 MX Player 外部播放。
 - 10bit HEVC 的 4K 高码率本身就贴着这颗芯片的上限，掉帧属于预期内。
 
 ## 安装

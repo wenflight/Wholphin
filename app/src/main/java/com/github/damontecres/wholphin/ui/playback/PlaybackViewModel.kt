@@ -853,9 +853,16 @@ class PlaybackViewModel
                                     switchResolution = prefs.resolutionSwitching,
                                 )
                                 if (preferences.appPreferences.lokSeriesCompatActive()) {
-                                    // The Hi3751 display path needs an HDR window for HDR content,
-                                    // otherwise the picture comes out with a green/grey cast
-                                    setHdrColorMode(stream.videoRangeType?.isHdrOrDolbyVision == true)
+                                    // Do not request an HDR window on the Hi3751. Its HDR display
+                                    // path turns HDR10/BT.2020 sources green and purple, while the
+                                    // same 10-bit HEVC decoder renders SDR correctly. Keeping the
+                                    // window in SDR lets the platform perform its normal HDR->SDR
+                                    // conversion instead. This also covers Dolby Vision fallback.
+                                    Timber.i(
+                                        "LOK HDR compat: rangeType=%s, forcing SDR window",
+                                        stream.videoRangeType,
+                                    )
+                                    setHdrColorMode(false)
                                 }
                             }
                     }

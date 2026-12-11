@@ -189,10 +189,12 @@ fun createDeviceProfile(
 
     // / Transcoding profiles
     // Video
-    if (lokAudioCompat) {
-        // ExoPlayer handles HEVC in MPEG-TS poorly, so an MKV direct stream over plain HTTP comes
-        // first: the server copies the video track and only re-encodes the audio, embedded
-        // subtitles survive and seeking still works. HLS below stays as the fallback.
+    if (lokAudioCompat && supportsHevc) {
+        // ExoPlayer handles HEVC in MPEG-TS poorly, so HEVC gets an MKV direct stream over plain
+        // HTTP: the server copies the video track and only re-encodes the audio. Do NOT advertise
+        // H264 here. An H264 title that used to play through HLS stalled at the same timestamp on
+        // every attempt after being moved to progressive MKV, while the server finished the remux
+        // at 47x speed. Keeping H264 on the HLS profile below avoids that Matroska streaming path.
         transcodingProfile {
             type = DlnaProfileType.VIDEO
             context = EncodingContext.STREAMING
@@ -200,8 +202,7 @@ fun createDeviceProfile(
             container = Codec.Container.MKV
             protocol = MediaStreamProtocol.HTTP
 
-            if (supportsHevc) videoCodec(Codec.Video.HEVC)
-            videoCodec(Codec.Video.H264)
+            videoCodec(Codec.Video.HEVC)
 
             audioCodec(*transcodeAudioCodecs)
 
