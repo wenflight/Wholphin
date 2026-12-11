@@ -48,6 +48,29 @@ val supportedAudioCodecs =
         Codec.Audio.VORBIS,
     )
 
+/**
+ * Audio codecs ExoPlayer can decode with nothing but the platform MediaCodec, i.e. without the
+ * ffmpeg decoder extension (which this fork cannot fetch, see FORK_LOK350.md).
+ *
+ * Notably absent: AC3, E-AC3, DTS/DCA, TrueHD, MLP and ALAC. On the Honor LOK-series these show up
+ * as `audio=UNSUPPORTED` in the track selection log even though the video decodes fine.
+ */
+private val platformOnlyAudioCodecs =
+    setOf(
+        Codec.Audio.AAC,
+        Codec.Audio.AAC_LATM,
+        Codec.Audio.MP2,
+        Codec.Audio.MP3,
+        Codec.Audio.FLAC,
+        Codec.Audio.OPUS,
+        Codec.Audio.VORBIS,
+        Codec.Audio.PCM_ALAW,
+        Codec.Audio.PCM_MULAW,
+        Codec.Audio.PCM_S16LE,
+        Codec.Audio.PCM_S20LE,
+        Codec.Audio.PCM_S24LE,
+    )
+
 // fun createDeviceProfile(
 //    context: Context,
 //    userPreferences: UserPreferences,
@@ -75,6 +98,7 @@ fun createDeviceProfile(
     forceEnabledHdr: Set<String>,
     forceDisabledHdr: Set<String>,
     directPlayInvalidDolbyVision: Boolean,
+    lokAudioCompat: Boolean = false,
 ) = buildDeviceProfile {
     val isAC3Enabled = overrides.ac3Supported
     val downMixAudio = overrides.downmixStereo
@@ -98,6 +122,24 @@ fun createDeviceProfile(
             else -> {
                 supportedAudioCodecs
             }
+        }
+
+    // Without the ffmpeg extension only the platform decoders are available, so claiming AC3/E-AC3
+    // etc. here just makes the server direct play a track the device then rejects. Advertising a
+    // reduced list makes the server offer a direct stream instead: the video is copied untouched
+    // and only the audio is re-encoded, which is cheap even on a very weak NAS.
+    val directPlayAudioCodecs =
+        if (lokAudioCompat) {
+            allowedAudioCodecs.filter { it in platformOnlyAudioCodecs }.toTypedArray()
+        } else {
+            allowedAudioCodecs
+        }
+    val transcodeAudioCodecs =
+        if (lokAudioCompat) {
+            // Keep the transcode target to what the built-in speakers can actually play back
+            arrayOf(Codec.Audio.AAC, Codec.Audio.MP3)
+        } else {
+            directPlayAudioCodecs
         }
 
     val supportsHevc = mediaTest.supportsHevc()
@@ -147,6 +189,30 @@ fun createDeviceProfile(
 
     // / Transcoding profiles
     // Video
+    if (lokAudioCompat) {
+        // ExoPlayer handles HEVC in MPEG-TS poorly, so an MKV direct stream over plain HTTP comes
+        // first: the server copies the video track and only re-encodes the audio, embedded
+        // subtitles survive and seeking still works. HLS below stays as the fallback.
+        transcodingProfile {
+            type = DlnaProfileType.VIDEO
+            context = EncodingContext.STREAMING
+
+            container = Codec.Container.MKV
+            protocol = MediaStreamProtocol.HTTP
+
+            if (supportsHevc) videoCodec(Codec.Video.HEVC)
+            videoCodec(Codec.Video.H264)
+
+            audioCodec(*transcodeAudioCodecs)
+
+            if (maxResolution > 0) {
+                conditions {
+                    ProfileConditionValue.HEIGHT lowerThanOrEquals maxResolution
+                }
+            }
+        }
+    }
+
     transcodingProfile {
         type = DlnaProfileType.VIDEO
         context = EncodingContext.STREAMING
@@ -160,7 +226,7 @@ fun createDeviceProfile(
         if (preferAc3ForSurround) {
             audioCodec(Codec.Audio.AC3)
         } else {
-            audioCodec(*allowedAudioCodecs)
+            audioCodec(*transcodeAudioCodecs)
         }
 
         copyTimestamps = false
@@ -221,19 +287,19 @@ fun createDeviceProfile(
             Codec.Video.VP9,
         )
 
-        audioCodec(*allowedAudioCodecs)
+        audioCodec(*directPlayAudioCodecs)
     }
 
     // Audio
     directPlayProfile {
         type = DlnaProfileType.AUDIO
 
-        audioCodec(*allowedAudioCodecs)
+        audioCodec(*directPlayAudioCodecs)
     }
 
     // / Codec profiles
     // Prevent 8-channel EAC3 passthrough in TS on certain devices
-    if (KnownDefects.eac3HlsPassthroughBug && Codec.Audio.EAC3 in allowedAudioCodecs) {
+    if (KnownDefects.eac3HlsPassthroughBug && Codec.Audio.EAC3 in directPlayAudioCodecs) {
         codecProfile {
             type = CodecType.VIDEO_AUDIO
             container = Codec.Container.TS
@@ -603,7 +669,9 @@ fun createDeviceProfile(
         type = CodecType.VIDEO_AUDIO
 
         conditions {
-            ProfileConditionValue.AUDIO_CHANNELS lowerThanOrEquals if (downMixAudio) 2 else 8
+            // The LOK-series AudioFlinger refuses a multichannel PCM AudioTrack (error -38 on the
+            // built-in speakers), so multichannel audio must be downmixed by the server as well
+            ProfileConditionValue.AUDIO_CHANNELS lowerThanOrEquals if (downMixAudio || lokAudioCompat) 2 else 8
         }
     }
 

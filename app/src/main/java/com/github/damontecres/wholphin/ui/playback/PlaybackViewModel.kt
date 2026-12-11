@@ -735,6 +735,32 @@ class PlaybackViewModel
                             source.transcodingUrl?.let(api::createUrl)
                         }
                     if (mediaUrl.isNullOrBlank()) {
+                        if (!externalFallbackTriggered &&
+                            preferences.appPreferences.externalPlayerFallbackActive()
+                        ) {
+                            // The server offered no URL at all: it decided a transcode is needed but
+                            // transcoding is disabled. That is a dead end, not a playback error, so
+                            // onPlayerError never fires. Hand the title to an installed player
+                            // instead of leaving the user on the error page.
+                            externalFallbackTriggered = true
+                            val fallbackPositionMs = positionMs.takeIf { it > 0 } ?: 0L
+                            Timber.w(
+                                "No media URL from the server for %s, handing off to the external player at %s",
+                                itemId,
+                                fallbackPositionMs,
+                            )
+                            withContext(WholphinDispatchers.Main) {
+                                navigationManager.goBack()
+                                navigationManager.navigateTo(
+                                    Destination.Playback(
+                                        itemId = itemId,
+                                        positionMs = fallbackPositionMs,
+                                        backend = PlayerBackend.EXTERNAL_PLAYER,
+                                    ),
+                                )
+                            }
+                            return@withContext
+                        }
                         _state.update {
                             it.copy(
                                 loading =

@@ -12,6 +12,7 @@ import com.github.damontecres.wholphin.util.DolbyVisionProfile7Conversion
 import com.github.damontecres.wholphin.util.WholphinDispatchers
 import com.github.damontecres.wholphin.util.profile.MediaCodecCapabilitiesTest
 import com.github.damontecres.wholphin.util.profile.createDeviceProfile
+import com.github.damontecres.wholphin.util.profile.lokSeriesCompatActive
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -84,6 +85,7 @@ class DeviceProfileService
                                 directPlayInvalidDolbyVision =
                                     appPrefs.experimentalPreferences.enabled { directPlayInvalidDolbyVision },
                                 jellyfinTenEleven = newConfig.jellyfinTenEleven,
+                                lokAudioCompat = appPrefs.lokSeriesCompatActive(),
                             )
                     }
                     this@DeviceProfileService.deviceProfile!!
