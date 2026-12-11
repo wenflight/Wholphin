@@ -104,6 +104,16 @@ object ExperimentalPreference {
             },
             summary = R.string.disable_audio_offload_summary,
         )
+val DisableLok350Compat =
+        AppSwitchPreference<AppPreferences>(
+            title = R.string.disable_lok350_compat,
+            defaultValue = false,
+            getter = { it.experimentalPreferences.disableLok350Compat },
+            setter = { prefs, value ->
+                prefs.updateExperimentalPreferences { disableLok350Compat = value }
+            },
+            summary = R.string.disable_lok350_compat_summary,
+        )
 }
 
 val experimentalPreferences =
@@ -119,6 +129,7 @@ val experimentalPreferences =
                         ExperimentalPreference.DirectPlayInvalidDolbyVision,
                         ExperimentalPreference.PreferAc3ForSurround,
                         ExperimentalPreference.DisableAudioOffload,
+                        ExperimentalPreference.DisableLok350Compat,
                     ),
             ),
         )

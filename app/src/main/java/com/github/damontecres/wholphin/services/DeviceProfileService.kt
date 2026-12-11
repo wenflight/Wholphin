@@ -12,6 +12,8 @@ import com.github.damontecres.wholphin.util.DolbyVisionProfile7Conversion
 import com.github.damontecres.wholphin.util.WholphinDispatchers
 import com.github.damontecres.wholphin.util.profile.MediaCodecCapabilitiesTest
 import com.github.damontecres.wholphin.util.profile.createDeviceProfile
+import com.github.damontecres.wholphin.util.profile.lokSeriesCompatActive
+import com.github.damontecres.wholphin.util.profile.lokSeriesUnsupportedRangeTypes
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -75,7 +77,17 @@ class DeviceProfileService
                                         }
                                     },
                                 forceDisabledHdr =
-                                    appPrefs.getHdrRangeTypesFor(HdrOverrideMode.HDR_OVERRIDE_DISABLE, newConfig.jellyfinTenEleven),
+                                    buildSet {
+                                        addAll(
+                                            appPrefs.getHdrRangeTypesFor(
+                                                HdrOverrideMode.HDR_OVERRIDE_DISABLE,
+                                                newConfig.jellyfinTenEleven,
+                                            ),
+                                        )
+                                        if (appPrefs.lokSeriesCompatActive()) {
+                                            addAll(lokSeriesUnsupportedRangeTypes)
+                                        }
+                                    },
                                 directPlayInvalidDolbyVision =
                                     appPrefs.experimentalPreferences.enabled { directPlayInvalidDolbyVision },
                                 jellyfinTenEleven = newConfig.jellyfinTenEleven,

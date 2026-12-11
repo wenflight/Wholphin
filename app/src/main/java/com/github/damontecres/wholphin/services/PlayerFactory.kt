@@ -14,10 +14,12 @@ import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -40,6 +42,7 @@ import com.github.damontecres.wholphin.util.DolbyVisionProfile7ExtractorsFactory
 import com.github.damontecres.wholphin.util.DolbyVisionProfile7Filter
 import com.github.damontecres.wholphin.util.Hdr10PlusMaskingFilter
 import com.github.damontecres.wholphin.util.WholphinDispatchers
+import com.github.damontecres.wholphin.util.profile.lokSeriesCompatActive
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -95,6 +98,10 @@ class PlayerFactory
                     PlayerBackend.EXO_PLAYER,
                     PlayerBackend.UNRECOGNIZED,
                     -> {
+                        // Honor/HiSilicon TVs: the platform software decoder advertises profiles the
+                        // hardware decoder cannot handle and then corrupts the picture, so stick to the
+                        // hardware decoder and give it a bit less buffering to work with.
+                        val lokSeriesCompat = appPreferences.lokSeriesCompatActive()
                         val extensions = prefs.overrides.mediaExtensionsEnabled
                         val useLibAss =
                             prefs.overrides.assPlaybackMode == AssPlaybackMode.ASS_LIBASS
@@ -133,6 +140,7 @@ class PlayerFactory
                                 decodeAv1,
                                 preferDolbyVision,
                                 convertDolbyVisionProfile7,
+                                if (lokSeriesCompat) HardwareOnlyVideoCodecSelector else null,
                             ).setEnableDecoderFallback(true)
                                 .setExtensionRendererMode(rendererMode)
 
@@ -165,17 +173,33 @@ class PlayerFactory
                             appPreferences.experimentalPreferences.get { disableAudioOffload } ?: false
                         val tunneling =
                             appPreferences.experimentalPreferences.get { videoTunnelingEnabled }
+                                ?: if (lokSeriesCompat) true else null
                         val trackSelector =
                             createTrackSelector(
                                 tunneling = tunneling,
                                 disableAudioOffload = disableAudioOffload,
                             )
 
-                        ExoPlayer
-                            .Builder(context)
-                            .setMediaSourceFactory(mediaSourceFactory)
-                            .setRenderersFactory(renderersFactory)
-                            .setTrackSelector(trackSelector)
+                        val playerBuilder =
+                            ExoPlayer
+                                .Builder(context)
+                                .setMediaSourceFactory(mediaSourceFactory)
+                                .setRenderersFactory(renderersFactory)
+                                .setTrackSelector(trackSelector)
+                        if (lokSeriesCompat) {
+                            // 2GB of RAM: don't let ExoPlayer fill half of it with buffered video
+                            playerBuilder.setLoadControl(
+                                DefaultLoadControl
+                                    .Builder()
+                                    .setBufferDurationsMs(
+                                        /* minBufferMs = */ 20_000,
+                                        /* maxBufferMs = */ 40_000,
+                                        /* bufferForPlaybackMs = */ 1_500,
+                                        /* bufferForPlaybackAfterRebufferMs = */ 3_000,
+                                    ).build(),
+                            )
+                        }
+                        playerBuilder
                             .build()
                             .apply {
                                 assHandler?.init(this)
@@ -314,6 +338,7 @@ class WholphinRenderersFactory(
     private val av1Enabled: Boolean,
     private val preferDolbyVisionOverHdr10Plus: Boolean = false,
     private val convertDolbyVisionProfile7: Boolean = false,
+    private val videoCodecSelector: MediaCodecSelector? = null,
 ) : DefaultRenderersFactory(context) {
     @OptIn(ExperimentalApi::class)
     override fun buildVideoRenderers(
@@ -343,7 +368,7 @@ class WholphinRenderersFactory(
             MediaCodecVideoRenderer
                 .Builder(context)
                 .setCodecAdapterFactory(videoCodecAdapterFactory)
-                .setMediaCodecSelector(mediaCodecSelector)
+                .setMediaCodecSelector(videoCodecSelector ?: mediaCodecSelector)
                 .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
                 .setEnableDecoderFallback(enableDecoderFallback)
                 .setEventHandler(eventHandler)
@@ -391,5 +416,31 @@ class WholphinRenderersFactory(
                 throw java.lang.IllegalStateException("Error instantiating AV1 extension", e)
             }
         }
+    }
+}
+
+/**
+ * Prefers the SoC's hardware video decoder.
+ *
+ * On HiSilicon/HarmonyOS TVs the platform's software decoder advertises HEVC high profile levels that
+ * the hardware decoder does not claim, so media3 happily picks it, decodes at a fraction of real time
+ * (dropped frames) and sometimes renders garbage. Filtering software decoders out keeps playback on the
+ * hardware path. If the device has no hardware decoder for a mime type, the original list is kept so
+ * playback still has a chance.
+ */
+object HardwareOnlyVideoCodecSelector : MediaCodecSelector {
+    override fun getDecoderInfos(
+        mimeType: String,
+        requiresSecureDecoder: Boolean,
+        requiresTunnelingDecoder: Boolean,
+    ): List<MediaCodecInfo> {
+        val all =
+            MediaCodecSelector.DEFAULT.getDecoderInfos(
+                mimeType,
+                requiresSecureDecoder,
+                requiresTunnelingDecoder,
+            )
+        val hardware = all.filterNot { it.isSoftwareOnly }
+        return hardware.ifEmpty { all }
     }
 }

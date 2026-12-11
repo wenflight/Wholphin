@@ -1,0 +1,60 @@
+name: LOK-350 build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - lok350
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs='-Xmx6g -XX:MaxMetaspaceSize=1024m'"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Build debug APK
+        run: ./gradlew assembleDefaultDebug --stacktrace
+
+      - name: Collect APKs
+        run: |
+          mkdir -p dist
+          find app/build/outputs/apk -name '*.apk' -exec cp {} dist/ \;
+          ls -l dist
+          sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
+
+      - name: Upload APKs as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wholphin-lok350
+          path: dist/*
+          compression-level: 0
+
+      - name: Publish / update the lok350 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete lok350 --cleanup-tag -y || true
+          gh release create lok350 \
+            --prerelease --latest=false \
+            --title "LOK-350 build $(date -u +%Y-%m-%dT%H:%MZ)" \
+            --notes-file FORK_LOK350.md \
+            dist/*.apk dist/SHA256SUMS.txt
