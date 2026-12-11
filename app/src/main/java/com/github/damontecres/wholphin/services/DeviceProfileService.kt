@@ -58,36 +58,38 @@ class DeviceProfileService
                         )
                     if (deviceProfile == null || this@DeviceProfileService.configuration != newConfig) {
                         this@DeviceProfileService.configuration = newConfig
+                        val forceEnabledHdr =
+                            buildSet {
+                                appPrefs
+                                    .getHdrRangeTypesFor(HdrOverrideMode.HDR_OVERRIDE_ENABLE, newConfig.jellyfinTenEleven)
+                                    .let(::addAll)
+                                // A profile 7 track the player converts to 8.1 is one the server need not transcode
+                                if (DolbyVisionProfile7Conversion.isWanted(newConfig.experimental, mediaCodecCapabilitiesTest)) {
+                                    HdrFormat.DOVI_PROFILE_7
+                                        .rangeTypeNames(newConfig.jellyfinTenEleven)
+                                        .let(::addAll)
+                                }
+                            }
+                        val forceDisabledHdr =
+                            buildSet {
+                                addAll(
+                                    appPrefs.getHdrRangeTypesFor(
+                                        HdrOverrideMode.HDR_OVERRIDE_DISABLE,
+                                        newConfig.jellyfinTenEleven,
+                                    ),
+                                )
+                                if (appPrefs.lokSeriesCompatActive()) {
+                                    addAll(lokSeriesUnsupportedRangeTypes)
+                                }
+                            } - forceEnabledHdr // an explicit per-format choice in settings always wins
                         this@DeviceProfileService.deviceProfile =
                             createDeviceProfile(
                                 mediaTest = mediaCodecCapabilitiesTest,
                                 maxBitrate = newConfig.maxBitrate,
                                 overrides = newConfig.overrides,
                                 preferAc3ForSurround = appPrefs.experimentalPreferences.enabled { preferAc3Surround },
-                                forceEnabledHdr =
-                                    buildSet {
-                                        appPrefs
-                                            .getHdrRangeTypesFor(HdrOverrideMode.HDR_OVERRIDE_ENABLE, newConfig.jellyfinTenEleven)
-                                            .let(::addAll)
-                                        // A profile 7 track the player converts to 8.1 is one the server need not transcode
-                                        if (DolbyVisionProfile7Conversion.isWanted(newConfig.experimental, mediaCodecCapabilitiesTest)) {
-                                            HdrFormat.DOVI_PROFILE_7
-                                                .rangeTypeNames(newConfig.jellyfinTenEleven)
-                                                .let(::addAll)
-                                        }
-                                    },
-                                forceDisabledHdr =
-                                    buildSet {
-                                        addAll(
-                                            appPrefs.getHdrRangeTypesFor(
-                                                HdrOverrideMode.HDR_OVERRIDE_DISABLE,
-                                                newConfig.jellyfinTenEleven,
-                                            ),
-                                        )
-                                        if (appPrefs.lokSeriesCompatActive()) {
-                                            addAll(lokSeriesUnsupportedRangeTypes)
-                                        }
-                                    },
+                                forceEnabledHdr = forceEnabledHdr,
+                                forceDisabledHdr = forceDisabledHdr,
                                 directPlayInvalidDolbyVision =
                                     appPrefs.experimentalPreferences.enabled { directPlayInvalidDolbyVision },
                                 jellyfinTenEleven = newConfig.jellyfinTenEleven,
