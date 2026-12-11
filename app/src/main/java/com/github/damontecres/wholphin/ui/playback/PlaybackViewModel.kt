@@ -853,16 +853,21 @@ class PlaybackViewModel
                                     switchResolution = prefs.resolutionSwitching,
                                 )
                                 if (preferences.appPreferences.lokSeriesCompatActive()) {
-                                    // Do not request an HDR window on the Hi3751. Its HDR display
-                                    // path turns HDR10/BT.2020 sources green and purple, while the
-                                    // same 10-bit HEVC decoder renders SDR correctly. Keeping the
-                                    // window in SDR lets the platform perform its normal HDR->SDR
-                                    // conversion instead. This also covers Dolby Vision fallback.
+                                    // Only plain HDR10/HDR10+ is corrupted by the Hi3751 display
+                                    // path. Dolby Vision already plays correctly on this TV, so keep
+                                    // its HDR window instead of forcing every HDR format to SDR.
+                                    val forceSdrWindow =
+                                        stream.videoRangeType == VideoRangeType.HDR10 ||
+                                            stream.videoRangeType == VideoRangeType.HDR10_PLUS
+                                    val useHdrWindow =
+                                        stream.videoRangeType?.isHdrOrDolbyVision == true &&
+                                            !forceSdrWindow
                                     Timber.i(
-                                        "LOK HDR compat: rangeType=%s, forcing SDR window",
+                                        "LOK HDR compat: rangeType=%s, hdrWindow=%s",
                                         stream.videoRangeType,
+                                        useHdrWindow,
                                     )
-                                    setHdrColorMode(false)
+                                    setHdrColorMode(useHdrWindow)
                                 }
                             }
                     }
