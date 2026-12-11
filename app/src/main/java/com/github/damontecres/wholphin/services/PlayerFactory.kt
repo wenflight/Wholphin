@@ -440,7 +440,7 @@ object HardwareOnlyVideoCodecSelector : MediaCodecSelector {
                 requiresSecureDecoder,
                 requiresTunnelingDecoder,
             )
-        val hardware = all.filterNot { it.isSoftwareOnly }
+        val hardware = all.filter { it.hardwareAccelerated }
         return hardware.ifEmpty { all }
     }
 }
