@@ -29,6 +29,7 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.session.MediaSession
 import com.github.damontecres.wholphin.mpv.MpvPlayer
+import com.github.damontecres.wholphin.mpv.MpvPlayerOptions
 import com.github.damontecres.wholphin.preferences.AppPreferences
 import com.github.damontecres.wholphin.preferences.AssPlaybackMode
 import com.github.damontecres.wholphin.preferences.MediaExtensionStatus
@@ -92,7 +93,14 @@ class PlayerFactory
                     -> {
                         val enableHardwareDecoding = prefs.mpvOptions.enableHardwareDecoding
                         val useGpuNext = prefs.mpvOptions.useGpuNext
-                        MpvPlayer(context, enableHardwareDecoding, useGpuNext)
+                        MpvPlayer(
+                            context,
+                            MpvPlayerOptions(
+                                enableHardwareDecoding = enableHardwareDecoding,
+                                useGpuNext = useGpuNext,
+                                tlsCertFile = null,
+                            ),
+                        )
                     }
 
                     PlayerBackend.EXO_PLAYER,
