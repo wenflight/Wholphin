@@ -2,7 +2,9 @@ package com.github.damontecres.wholphin
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -403,6 +405,33 @@ class MainActivity : AppCompatActivity() {
                     .makeText(this@MainActivity, "Error changing display mode", Toast.LENGTH_SHORT)
                     .show()
             }
+        }
+    }
+
+    /**
+     * Ask the system for an HDR window while HDR content is on screen.
+     *
+     * Without this the window stays in SDR (colorMode defaults to COLOR_MODE_DEFAULT), and on the
+     * Hi3751 display path HDR10 content composited into an SDR window comes out with a green/grey
+     * cast. It costs nothing on devices that switch automatically, and calling it with `false` on the
+     * way out keeps the SDR UI looking right.
+     */
+    fun setHdrColorMode(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            val attrs = window.attributes
+            val target =
+                if (enabled) {
+                    ActivityInfo.COLOR_MODE_HDR
+                } else {
+                    ActivityInfo.COLOR_MODE_DEFAULT
+                }
+            if (attrs.colorMode != target) {
+                Timber.d("Switch window colorMode to %s", target)
+                window.attributes = attrs.apply { colorMode = target }
+            }
+        } catch (ex: Exception) {
+            Timber.e(ex, "Error switching window colorMode to %s", enabled)
         }
     }
 

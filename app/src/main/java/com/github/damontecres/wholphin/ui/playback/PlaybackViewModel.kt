@@ -28,6 +28,7 @@ import androidx.media3.session.MediaSession
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.size.Size
+import com.github.damontecres.wholphin.MainActivity
 import com.github.damontecres.wholphin.data.ItemPlaybackDao
 import com.github.damontecres.wholphin.data.ItemPlaybackRepository
 import com.github.damontecres.wholphin.data.ServerRepository
@@ -75,6 +76,8 @@ import com.github.damontecres.wholphin.util.WholphinDispatchers
 import com.github.damontecres.wholphin.util.checkForSupport
 import com.github.damontecres.wholphin.util.mpv.mpvDeviceProfile
 import com.github.damontecres.wholphin.util.profile.Codec
+import com.github.damontecres.wholphin.util.profile.externalPlayerFallbackActive
+import com.github.damontecres.wholphin.util.profile.lokSeriesCompatActive
 import com.github.damontecres.wholphin.util.subtitleMimeTypes
 import com.github.damontecres.wholphin.util.supportItemKinds
 import dagger.assisted.Assisted
@@ -189,6 +192,9 @@ class PlaybackViewModel
         internal lateinit var itemId: UUID
         internal lateinit var currentItem: PlaylistItem
         internal var forceTranscoding: Boolean = false
+
+        /** Guards against bouncing between the player and the external fallback more than once */
+        private var externalFallbackTriggered: Boolean = false
         private var activityListener: TrackActivityPlaybackListener? = null
         private var trackChangeListener: TracksChangedListener? = null
         private val jobs = mutableListOf<Job>()
@@ -820,6 +826,11 @@ class PlaybackViewModel
                                     switchRefreshRate = prefs.refreshRateSwitching,
                                     switchResolution = prefs.resolutionSwitching,
                                 )
+                                if (preferences.appPreferences.lokSeriesCompatActive()) {
+                                    // The Hi3751 display path needs an HDR window for HDR content,
+                                    // otherwise the picture comes out with a green/grey cast
+                                    setHdrColorMode(stream.videoRangeType?.isHdrOrDolbyVision == true)
+                                }
                             }
                     }
                     withContext(WholphinDispatchers.Main) {
@@ -1433,8 +1444,37 @@ class PlaybackViewModel
                         }
 
                         PlayMethod.DIRECT_STREAM, PlayMethod.DIRECT_PLAY -> {
-                            Timber.w("Playback error during ${it.playMethod}, falling back to transcoding")
                             val currentPlayback = state.value.currentPlayback
+                            if (!externalFallbackTriggered &&
+                                preferences.appPreferences.externalPlayerFallbackActive()
+                            ) {
+                                // Nothing to gain by asking a server that cannot transcode to try
+                                // again, so hand the direct play URL to an installed player (MX
+                                // Player, VLC, ...) which ships its own decoder stack
+                                externalFallbackTriggered = true
+                                val positionMs =
+                                    withContext(WholphinDispatchers.Main) {
+                                        player.currentPosition
+                                    }.coerceAtLeast(0L)
+                                Timber.w(
+                                    "Playback error during %s, handing off to the external player at %s",
+                                    it.playMethod,
+                                    positionMs,
+                                )
+                                val fallbackItemId = currentItem.item.id
+                                withContext(WholphinDispatchers.Main) {
+                                    navigationManager.goBack()
+                                    navigationManager.navigateTo(
+                                        Destination.Playback(
+                                            itemId = fallbackItemId,
+                                            positionMs = positionMs,
+                                            backend = PlayerBackend.EXTERNAL_PLAYER,
+                                        ),
+                                    )
+                                }
+                                return@launch
+                            }
+                            Timber.w("Playback error during ${it.playMethod}, falling back to transcoding")
                             if (currentPlayback == null) {
                                 Timber.w("Playback error, currentPlayback is null")
                             }
@@ -1459,8 +1499,22 @@ class PlaybackViewModel
 
         fun release() {
             Timber.v("release")
+            setHdrColorMode(false)
             disconnectPlayer()
             activityListener = null
+        }
+
+        /**
+         * Ask for an HDR window (or give it back) while playing. Ignored on devices without an HDR
+         * display path, which is why it is wrapped in a try/catch rather than gated on a capability
+         * check.
+         */
+        private fun setHdrColorMode(enabled: Boolean) {
+            try {
+                MainActivity.instance.setHdrColorMode(enabled)
+            } catch (ex: Exception) {
+                Timber.e(ex, "Error setting HDR color mode to %s", enabled)
+            }
         }
 
         fun subscribeToWebSocket() {
@@ -1760,3 +1814,21 @@ class PlaybackViewModel
             }
         }
     }
+
+/** Whether this range type needs an HDR window to render correctly */
+private val VideoRangeType?.isHdrOrDolbyVision: Boolean
+    get() =
+        when (this) {
+            VideoRangeType.HDR10,
+            VideoRangeType.HDR10_PLUS,
+            VideoRangeType.HLG,
+            VideoRangeType.DOVI,
+            VideoRangeType.DOVI_WITH_HDR10,
+            VideoRangeType.DOVI_WITH_HDR10_PLUS,
+            VideoRangeType.DOVI_WITH_HLG,
+            VideoRangeType.DOVI_WITH_EL,
+            VideoRangeType.DOVI_WITH_ELHDR10_PLUS,
+            -> true
+
+            else -> false
+        }

@@ -114,6 +114,16 @@ val DisableLok350Compat =
             },
             summary = R.string.disable_lok350_compat_summary,
         )
+val DisableExternalPlayerFallback =
+        AppSwitchPreference<AppPreferences>(
+            title = R.string.disable_external_player_fallback,
+            defaultValue = false,
+            getter = { it.experimentalPreferences.disableExternalPlayerFallback },
+            setter = { prefs, value ->
+                prefs.updateExperimentalPreferences { disableExternalPlayerFallback = value }
+            },
+            summary = R.string.disable_external_player_fallback_summary,
+        )
 }
 
 val experimentalPreferences =
@@ -130,6 +140,7 @@ val experimentalPreferences =
                         ExperimentalPreference.PreferAc3ForSurround,
                         ExperimentalPreference.DisableAudioOffload,
                         ExperimentalPreference.DisableLok350Compat,
+                        ExperimentalPreference.DisableExternalPlayerFallback,
                     ),
             ),
         )

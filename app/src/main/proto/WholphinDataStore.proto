@@ -275,6 +275,9 @@ message ExperimentalPreferences {
   bool direct_play_invalid_dolby_vision = 7;
   // Honor/HiSilicon TV workarounds, see DeviceQuirks
   bool disable_lok350_compat = 8;
+  // Honor/HiSilicon TV workarounds: hand playback that the platform cannot decode to an
+  // installed external player (MX Player, VLC, ...) instead of asking the server to transcode
+  bool disable_external_player_fallback = 9;
 }
 
 message AppPreferences {

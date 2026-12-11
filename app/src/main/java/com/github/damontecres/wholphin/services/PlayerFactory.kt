@@ -140,7 +140,7 @@ class PlayerFactory
                                 decodeAv1,
                                 preferDolbyVision,
                                 convertDolbyVisionProfile7,
-                                if (lokSeriesCompat) HardwareOnlyVideoCodecSelector else null,
+                                if (lokSeriesCompat) HiSiliconVideoCodecSelector else null,
                                 stripHdr10PlusMetadata = lokSeriesCompat,
                             ).setEnableDecoderFallback(true)
                                 .setExtensionRendererMode(rendererMode)
@@ -431,15 +431,19 @@ class WholphinRenderersFactory(
 }
 
 /**
- * Prefers the SoC's hardware video decoder.
+ * Ranks the SoC's video decoders for HiSilicon/HarmonyOS TVs.
  *
  * On HiSilicon/HarmonyOS TVs the platform's software decoder advertises HEVC high profile levels that
  * the hardware decoder does not claim, so media3 happily picks it, decodes at a fraction of real time
  * (dropped frames) and sometimes renders garbage. Filtering software decoders out keeps playback on the
  * hardware path. If the device has no hardware decoder for a mime type, the original list is kept so
  * playback still has a chance.
+ *
+ * The SoC also exposes the same codec twice, once through the legacy OMX tunnel and once through
+ * Codec2. OMX is the older path and is the one that tends to hand back 8-bit buffers for 10-bit HEVC,
+ * which shows up as a washed out or green picture, so Codec2 is ranked first.
  */
-object HardwareOnlyVideoCodecSelector : MediaCodecSelector {
+object HiSiliconVideoCodecSelector : MediaCodecSelector {
     override fun getDecoderInfos(
         mimeType: String,
         requiresSecureDecoder: Boolean,
@@ -451,7 +455,15 @@ object HardwareOnlyVideoCodecSelector : MediaCodecSelector {
                 requiresSecureDecoder,
                 requiresTunnelingDecoder,
             )
-        val hardware = all.filter { it.hardwareAccelerated }
-        return hardware.ifEmpty { all }
+        val candidates = all.filter { it.hardwareAccelerated }.ifEmpty { all }
+        return candidates.sortedWith(
+            compareBy(
+                // Codec2 first, then OMX, then anything else
+                { if (it.name.startsWith("c2.")) 0 else if (it.name.startsWith("OMX.")) 1 else 2 },
+                // Secure decoders need protected buffers and fail on ordinary files
+                { if (it.name.contains(".secure", ignoreCase = true)) 1 else 0 },
+                { it.name },
+            ),
+        )
     }
 }

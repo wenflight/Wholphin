@@ -42,6 +42,7 @@ import com.github.damontecres.wholphin.ui.nav.Destination
 import com.github.damontecres.wholphin.ui.preferences.getExternalPlayers
 import com.github.damontecres.wholphin.ui.showToast
 import com.github.damontecres.wholphin.util.LoadingState
+import com.github.damontecres.wholphin.util.profile.lokSeriesCompatActive
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -207,11 +208,24 @@ class PlayExternalViewModel
                             ).toUri()
                     val playerId = prefs.appPreferences.playbackPreferences.externalPlayer
                     // Make sure player is available, user could have uninstalled it
-                    val foundPlayer =
-                        getExternalPlayers(context).firstOrNull { it.identifier == playerId } != null
+                    val installedPlayers = getExternalPlayers(context)
+                    val effectivePlayerId =
+                        playerId.takeIf { it.isNotNullOrBlank() && installedPlayers.any { p -> p.identifier == it } }
+                            ?: if (prefs.appPreferences.lokSeriesCompatActive()) {
+                                // Automatic fallback on these TVs: sending the user to a chooser they
+                                // can't easily drive with a remote defeats the purpose, so pick a
+                                // player that ships its own decoder stack when one is installed
+                                installedPlayers
+                                    .firstOrNull { it.name.contains("MX", ignoreCase = true) }
+                                    ?.identifier
+                                    ?: installedPlayers.firstOrNull { it.name.contains("VLC", ignoreCase = true) }?.identifier
+                                    ?: playerId
+                            } else {
+                                playerId
+                            }
                     val component =
-                        if (playerId.isNotNullOrBlank() && foundPlayer) {
-                            ComponentName.unflattenFromString(playerId)
+                        if (effectivePlayerId.isNotNullOrBlank()) {
+                            ComponentName.unflattenFromString(effectivePlayerId)
                         } else {
                             null
                         }

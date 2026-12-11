@@ -6,21 +6,31 @@
 
 ## 这个构建改了什么
 
-1. **只走硬件解码器**（`HardwareOnlyVideoCodecSelector`）
-   海思/HarmonyOS 的 MediaCodec 里，软件解码器（`c2.android.*`）常常声称支持比硬件解码器更高的 HEVC profile/level，media3 会优先选中它，结果是掉帧、卡顿甚至花屏。此构建把软件视频解码器从候选里剔除，强制回到鸿鹄818 的硬解通道；只有当某个编码格式完全没有硬解时，才回退到原来的候选列表。
+1. **解码器排序**（`HiSiliconVideoCodecSelector`）
+   海思/HarmonyOS 的 MediaCodec 里有两类坑：软件解码器（`c2.android.*`）常常声称支持比硬件解码器更高的 HEVC profile/level，media3 会优先选中它，结果是掉帧、卡顿甚至花屏；而同一颗芯片又把同一个编码器暴露两份——旧的 `OMX.hisi.*` 和新的 `c2.hisi.*`。OMX 是老通路，10bit HEVC 在它上面容易回填 8bit 缓冲，表现就是**发绿/发灰**。
+   现在把软件解码器剔除（只在完全没有硬解时才回退），并按 `c2.* → OMX.* → 其他`、非 `.secure` 优先的顺序排序。只有某个编码格式完全没有硬解时，才退回原始候选列表。
 
-2. **剥掉 HDR10+ 动态元数据**（`stripHdr10PlusMetadata`，复用上游的 `Hdr10PlusMaskingFilter`）
+2. **HDR 内容切换到 HDR 窗口**（`MainActivity.setHdrColorMode`）
+   Android 的窗口默认是 SDR（`COLOR_MODE_DEFAULT`），HDR10 内容被合成进 SDR 窗口时，海思的显示链路会给出偏绿/发灰的画面。现在检测到 HDR10 / HDR10+ / HLG / 杜比视界的片源就请求 HDR 窗口，退出播放再切回 SDR，避免整个界面被系统映射掉。
+
+3. **剥掉 HDR10+ 动态元数据**（`stripHdr10PlusMetadata`，复用上游的 `Hdr10PlusMaskingFilter`）
    这块屏只认 HDR10/HLG，没有 HDR10+ 通路。HDR10+ 片源的动态元数据喂给海思的显示链路，是黑屏/花屏的常见触发点之一。现在在码流层把 HDR10+ 的 SEI 剥掉，按普通 HDR10 播，**不经过服务器**。
    注意：HDR10 / HLG 本身仍按直连播，不再报"不支持"逼服务器转码。
 
-3. **默认开启视频隧道（tunneling）**
+4. **解不了的片源自动交给外部播放器（MX Player 兜底）**
+   直连播放出错、或解码器直接拒绝这个片源时，不再去请求服务器转码（这台 NAS 转不动），而是把**同一个直连 URL** 连同播放进度交给已安装的外部播放器。兼容模式下会优先挑 MX Player，其次是 VLC；都没有时才弹系统选择器。
+   设置里可以在 设置 → 播放 → 实验性 里关掉这一行为（**Don't fall back to an external player**），关掉后就恢复成显示播放错误。也可以先在 设置 → 播放 → 外部播放器 里手动指定要用的播放器。
+   这样做的前提是：MX Player 自带解封装和解码通路，能播这类畸形码流。
+
+5. **默认开启视频隧道（tunneling）**
    隧道模式让解码后的帧直接交给显示层，不经过 app 的合成，在这类电视 SoC 上掉帧明显更少。仍可在 设置 → 播放 → 实验性 里手动关掉（手动设置优先于默认值）。
 
-4. **缓冲 15s / 40s，并加 128MB 字节上限**
+6. **缓冲 15s / 40s，并加 128MB 字节上限**
    直连高码率 4K 时默认 50s 的缓冲在 2GB 内存上容易触发 GC 抖动；字节上限则防止单集把大半内存吃掉。
 
-5. 设置里新增一个开关：**Disable Honor/HiSilicon compatibility mode**（设置 → 播放 → 实验性）。
-   兼容模式按机型自动开启；想回到上游原版行为，打开这个开关即可，不用重新编译。
+7. 设置里新增两个开关（设置 → 播放 → 实验性）：
+   - **Disable Honor/HiSilicon compatibility mode**：兼容模式按机型自动开启；想回到上游原版行为，打开这个开关即可，不用重新编译。
+   - **Don't fall back to an external player**：关掉外部播放器兜底。
 
 ## 关于"某个片源还是播不了"
 

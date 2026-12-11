@@ -38,6 +38,17 @@ fun AppPreferences.lokSeriesCompatActive(): Boolean =
     DeviceQuirks.isHonorLokSeries && !experimentalPreferences.disableLok350Compat
 
 /**
+ * Whether a playback error on a direct stream should be handed to an installed external player
+ * instead of being retried as a transcode.
+ *
+ * A server that cannot transcode has nothing to offer here, and the failure mode on these TVs is a
+ * stream the platform decoder refuses (or renders as garbage). Handing the direct play URL to MX
+ * Player or VLC keeps the title watchable without putting any load on the server.
+ */
+fun AppPreferences.externalPlayerFallbackActive(): Boolean =
+    lokSeriesCompatActive() && !experimentalPreferences.disableExternalPlayerFallback
+
+/**
  * Note on HDR: upstream's escape hatch for a broken HDR path is to report the range types as
  * unsupported, which makes the server tone-map. That is not an option on a server that cannot
  * transcode, so these TVs keep whatever the codec test reports and the HDR handling is fixed in the
