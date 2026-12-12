@@ -10,6 +10,8 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -19,6 +21,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -150,6 +154,7 @@ class PlayerFactory
                                 convertDolbyVisionProfile7,
                                 if (lokSeriesCompat) HiSiliconVideoCodecSelector else null,
                                 stripHdr10PlusMetadata = lokSeriesCompat,
+                                forceStereoPcm = lokSeriesCompat,
                             ).setEnableDecoderFallback(true)
                                 .setExtensionRendererMode(rendererMode)
 
@@ -178,15 +183,20 @@ class PlayerFactory
                                     extractorsFactory.forDolbyVision(),
                                 )
                             }
+                        // PCM processors do not run in offload mode. LOK needs the stereo downmix
+                        // below because its AudioFlinger rejects a 6-channel ExoPlayer AudioTrack.
                         val disableAudioOffload =
-                            appPreferences.experimentalPreferences.get { disableAudioOffload } ?: false
+                            lokSeriesCompat ||
+                                (appPreferences.experimentalPreferences.get { disableAudioOffload } ?: false)
                         val tunneling =
                             appPreferences.experimentalPreferences.get { videoTunnelingEnabled }
                                 ?: if (lokSeriesCompat) false else null
                         Timber.i(
-                            "Video playback config: lokCompat=%s, tunneling=%s",
+                            "Video playback config: lokCompat=%s, tunneling=%s, audioOffloadDisabled=%s, stereoPcm=%s",
                             lokSeriesCompat,
                             tunneling,
+                            disableAudioOffload,
+                            lokSeriesCompat,
                         )
                         val trackSelector =
                             createTrackSelector(
@@ -363,7 +373,54 @@ class WholphinRenderersFactory(
      * black or garbled picture. Done in the player so the server never has to re-encode.
      */
     private val stripHdr10PlusMetadata: Boolean = false,
+    /** Downmix PCM to stereo before it reaches the limited HiSilicon AudioTrack path. */
+    private val forceStereoPcm: Boolean = false,
 ) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioOutputPlaybackParams: Boolean,
+    ): AudioSink {
+        if (!forceStereoPcm) {
+            return super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
+        }
+        val downmix =
+            ChannelMixingAudioProcessor().apply {
+                // Media3 provides standard constant-power matrices up to 5.1. The identity
+                // stereo matrix makes this processor a no-op for ordinary stereo content.
+                for (channels in 1..6) {
+                    putChannelMixingMatrix(ChannelMixingMatrix.createForConstantPower(channels, 2))
+                }
+                // 6.1 and 7.1 are less common, but should not make audio configuration fail.
+                putChannelMixingMatrix(
+                    ChannelMixingMatrix(
+                        7,
+                        2,
+                        floatArrayOf(
+                            1f, 0f, .7071f, .5f, .5f, 0f, .5f,
+                            0f, 1f, .7071f, .5f, 0f, .5f, .5f,
+                        ),
+                    ),
+                )
+                putChannelMixingMatrix(
+                    ChannelMixingMatrix(
+                        8,
+                        2,
+                        floatArrayOf(
+                            1f, 0f, .7071f, .5f, .5f, 0f, .5f, 0f,
+                            0f, 1f, .7071f, .5f, 0f, .5f, 0f, .5f,
+                        ),
+                    ),
+                )
+            }
+        return DefaultAudioSink
+            .Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+            .setAudioProcessors(arrayOf(downmix))
+            .build()
+    }
+
     @OptIn(ExperimentalApi::class)
     override fun buildVideoRenderers(
         context: Context,

@@ -10,12 +10,14 @@
 - 公开 CI run：`42729749420`
 - 产物：`wholphin-mpv-aar`
 
-在 LOK 兼容模式下，内部播放默认使用 **MPV**，视频优先走原始文件的 **Direct Play**：
+LOK 上推荐使用 **ExoPlayer + FFmpeg 音频扩展**，视频优先走原始文件的 **Direct Play**：
 
 - 视频不重编码、不重封装，保留原始 MKV 及 HDR 色彩信息；
 - E-AC3、AC3、DTS、TrueHD 等音频由客户端自带解码器处理，不再因为系统 MediaCodec 不认 E-AC3 而要求服务端转音频；
-- 多声道由 MPV 在客户端混成立体声，避开海思 AudioFlinger 创建 6 声道 AudioTrack 时的 `createTrack returned error -38`；
-- HDR10 / HDR10+ 使用 MPV 的解码和 tone mapping，窗口保持 SDR；杜比视界保留已经真机验证正常的 HDR 窗口路径。
+- 多声道 PCM 由 Media3 的恒定功率混音矩阵在客户端转成立体声，保留中置对白，避开海思 AudioFlinger 创建 6 声道 AudioTrack 时的 `createTrack returned error -38`；这条路径强制关闭不支持 PCM 处理的 audio offload；
+- HDR10 / HDR10+ 保持 SDR 窗口，杜比视界保留已经真机验证正常的 HDR 窗口路径。
+
+MPV 仅作为手动实验后端保留，不再强制选择。真机日志显示它在这台电视上会直接 Surface 解码启动失败，随后退到 `mediacodec-copy`，把 Main10 转成 8bit NV12 并错误标记为 BT.709，导致 HDR 和杜比视界全部花屏。
 
 这也意味着正常情况下 NAS 不再参与转码或 remux，只负责读取并发送原文件。只有客户端确实无法 Direct Play 时才保留 Direct Stream 兜底：HEVC 使用 MKV + HTTP，H264 使用 HLS + TS，音频转 AAC/MP3；服务端“允许视频转码”仍可保持关闭。
 
@@ -63,9 +65,9 @@
 
 ## 验证重点
 
-1. 播放页应显示 **Backend: MPV**、**Play method: DirectPlay**、原始容器 MKV。
+1. 在播放设置中明确选择 **ExoPlayer**（本版已恢复后端选择权），播放页应显示 **Backend: EXO_PLAYER**、**Play method: DirectPlay**、原始容器 MKV。
 2. 《蜘蛛侠》《绵羊侦探团》等 HDR10 / HDR10+ 片源不应再绿紫花屏。
-3. 《野兽之心》应能越过之前固定卡住的位置，E-AC3 由本机解码并有立体声输出。
+3. 《野兽之心》应能越过之前固定卡住的位置，E-AC3 由本机 FFmpeg 解码并混成立体声。
 4. 《超级少女》和杜比视界片源应保持正常。
 
-如果 MPV 在某部片上仍异常，请上传包含这次播放过程的日志，并注明片名；新版日志会记录实际选择的播放后端和 HDR 窗口决策。
+如果仍有异常，请上传包含当次播放过程的日志，并注明片名和选择的后端；新版日志会记录实际后端、HDR 窗口、audio offload 和立体声混音配置。

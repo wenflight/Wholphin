@@ -248,23 +248,16 @@ class PlaybackViewModel
                 (destination as? Destination.Playback)?.backend
                     ?: preferences.appPreferences.playbackPreferences.playerBackend
             val playerBackend =
-                if (preferences.appPreferences.lokSeriesCompatActive()) {
-                    // This build ships the real libmpv AAR. Its own demuxer, software audio
-                    // decoders/downmixing and HDR tone mapping avoid both the platform E-AC3
-                    // limitation and the Hi3751 ExoPlayer HDR10 display corruption.
-                    PlayerBackend.MPV
-                } else {
-                    when (requestBackend) {
-                        PlayerBackend.UNRECOGNIZED,
-                        PlayerBackend.EXO_PLAYER,
-                        -> PlayerBackend.EXO_PLAYER
+                when (requestBackend) {
+                    PlayerBackend.UNRECOGNIZED,
+                    PlayerBackend.EXO_PLAYER,
+                    -> PlayerBackend.EXO_PLAYER
 
-                        PlayerBackend.MPV -> PlayerBackend.MPV
+                    PlayerBackend.MPV -> PlayerBackend.MPV
 
-                        PlayerBackend.PREFER_MPV -> if (isHdr || (is4k && softwareDecoding)) PlayerBackend.EXO_PLAYER else PlayerBackend.MPV
+                    PlayerBackend.PREFER_MPV -> if (isHdr || (is4k && softwareDecoding)) PlayerBackend.EXO_PLAYER else PlayerBackend.MPV
 
-                        PlayerBackend.EXTERNAL_PLAYER -> throw IllegalStateException("Cannot use this for external playback")
-                    }
+                    PlayerBackend.EXTERNAL_PLAYER -> throw IllegalStateException("Cannot use this for external playback")
                 }
 
             Timber.d("Selected backend: %s", playerBackend)
