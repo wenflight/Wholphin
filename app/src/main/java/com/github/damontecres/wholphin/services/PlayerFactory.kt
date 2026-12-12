@@ -380,7 +380,7 @@ class WholphinRenderersFactory(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioOutputPlaybackParams: Boolean,
-    ): AudioSink {
+    ): AudioSink? {
         if (!forceStereoPcm) {
             return super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
         }
