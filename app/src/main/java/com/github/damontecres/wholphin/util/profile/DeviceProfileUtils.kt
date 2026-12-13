@@ -183,6 +183,7 @@ fun createDeviceProfile(
             videoCodec(Codec.Video.HEVC)
 
             audioCodec(*transcodeAudioCodecs)
+            maxAudioChannels = "2"
 
             if (maxResolution > 0) {
                 conditions {
@@ -206,6 +207,9 @@ fun createDeviceProfile(
             audioCodec(Codec.Audio.AC3)
         } else {
             audioCodec(*transcodeAudioCodecs)
+        }
+        if (lokAudioCompat) {
+            maxAudioChannels = "2"
         }
 
         copyTimestamps = false

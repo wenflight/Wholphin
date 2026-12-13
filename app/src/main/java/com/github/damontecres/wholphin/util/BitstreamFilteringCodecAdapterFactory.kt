@@ -3,6 +3,8 @@
 package com.github.damontecres.wholphin.util
 
 import android.media.MediaCodec
+import android.media.MediaFormat
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -40,25 +42,52 @@ fun interface BitstreamFilter {
 }
 
 /**
- * A [MediaCodecAdapter.Factory] which runs [filters] over the samples of Dolby Vision streams
- * before they are queued to the decoder.
- *
- * The wrapper is only applied when a Dolby Vision decoder was actually selected, so playback which
- * falls back to a regular HEVC/AVC decoder sees the bitstream as it came out of the extractor.
+ * A [MediaCodecAdapter.Factory] which runs bitstream filters over Dolby Vision and HEVC streams
+ * before samples are queued to the decoder, and optionally strips HDR10+ `MediaFormat` metadata
+ * or logs codec configuration for diagnostics.
  */
 class BitstreamFilteringCodecAdapterFactory(
     private val delegate: MediaCodecAdapter.Factory,
     private val filters: List<BitstreamFilter>,
+    private val hevcFilters: List<BitstreamFilter> = emptyList(),
+    private val stripHdr10PlusFormatKey: Boolean = false,
+    private val logVideoCodecConfig: Boolean = false,
 ) : MediaCodecAdapter.Factory {
     override fun createAdapter(configuration: MediaCodecAdapter.Configuration): MediaCodecAdapter {
-        val adapter = delegate.createAdapter(configuration)
-        return if (filters.isNotEmpty() && configuration.codecInfo.mimeType == MimeTypes.VIDEO_DOLBY_VISION) {
+        val mimeType = configuration.codecInfo.mimeType
+        if (stripHdr10PlusFormatKey &&
+            (mimeType == MimeTypes.VIDEO_H265 || mimeType == MimeTypes.VIDEO_DOLBY_VISION) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            configuration.mediaFormat.containsKey(MediaFormat.KEY_HDR10_PLUS_INFO)
+        ) {
+            configuration.mediaFormat.removeKey(MediaFormat.KEY_HDR10_PLUS_INFO)
+            Timber.i("Removed KEY_HDR10_PLUS_INFO from MediaFormat for %s", configuration.codecInfo.name)
+        }
+        if (logVideoCodecConfig && MimeTypes.isVideo(mimeType)) {
             Timber.i(
-                "Filtering the bitstream of Dolby Vision playback on %s with %s",
+                "Creating video codec adapter: codec=%s, mime=%s, codecs=%s, colorInfo=%s, mediaFormat=%s",
                 configuration.codecInfo.name,
-                filters.joinToString { it.javaClass.simpleName },
+                mimeType,
+                configuration.format.codecs,
+                configuration.format.colorInfo,
+                configuration.mediaFormat,
             )
-            BitstreamFilteringCodecAdapter(adapter, filters)
+        }
+        val adapter = delegate.createAdapter(configuration)
+        val activeFilters =
+            when (mimeType) {
+                MimeTypes.VIDEO_DOLBY_VISION -> filters
+                MimeTypes.VIDEO_H265 -> hevcFilters
+                else -> emptyList()
+            }
+        return if (activeFilters.isNotEmpty()) {
+            Timber.i(
+                "Filtering the bitstream of %s playback on %s with %s",
+                mimeType,
+                configuration.codecInfo.name,
+                activeFilters.joinToString { it.javaClass.simpleName },
+            )
+            BitstreamFilteringCodecAdapter(adapter, activeFilters)
         } else {
             adapter
         }

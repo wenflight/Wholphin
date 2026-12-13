@@ -124,6 +124,16 @@ val DisableExternalPlayerFallback =
             },
             summary = R.string.disable_external_player_fallback_summary,
         )
+val StripLokHevcColorInfo =
+        AppSwitchPreference<AppPreferences>(
+            title = R.string.strip_lok_hevc_color_info,
+            defaultValue = false,
+            getter = { it.experimentalPreferences.stripLokHevcColorInfo },
+            setter = { prefs, value ->
+                prefs.updateExperimentalPreferences { stripLokHevcColorInfo = value }
+            },
+            summary = R.string.strip_lok_hevc_color_info_summary,
+        )
 }
 
 val experimentalPreferences =
@@ -141,6 +151,7 @@ val experimentalPreferences =
                         ExperimentalPreference.DisableAudioOffload,
                         ExperimentalPreference.DisableLok350Compat,
                         ExperimentalPreference.DisableExternalPlayerFallback,
+                        ExperimentalPreference.StripLokHevcColorInfo,
                     ),
             ),
         )

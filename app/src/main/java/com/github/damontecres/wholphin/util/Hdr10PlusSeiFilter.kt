@@ -5,6 +5,7 @@ package com.github.damontecres.wholphin.util
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.NalUnitUtil
+import timber.log.Timber
 import java.nio.ByteBuffer
 
 /**
@@ -258,7 +259,13 @@ class Hdr10PlusMaskingFilter : BitstreamFilter {
         offset: Int,
         size: Int,
     ): Int {
-        maskedCount += Hdr10PlusSeiFilter.maskHdr10PlusSeiMessages(data, offset, size)
+        val newlyMasked = Hdr10PlusSeiFilter.maskHdr10PlusSeiMessages(data, offset, size)
+        if (newlyMasked > 0) {
+            if (maskedCount == 0) {
+                Timber.i("Masked first HDR10+ SEI message(s) in bitstream (count=%d)", newlyMasked)
+            }
+            maskedCount += newlyMasked
+        }
         return size
     }
 

@@ -34,8 +34,10 @@ MPV 仅作为手动实验后端保留，不再强制选择。真机日志显示�
 ## 保留的兼容措施
 
 - **海思解码器排序**：ExoPlayer 回退路径剔除会虚报能力的软解，优先硬件 Codec2，其次 OMX。
-- **HDR10+ 动态元数据剥离**：仅在 ExoPlayer 回退路径使用；MPV 路径由自身渲染器处理。
+- **HDR10+ 动态元数据剥离**：通过 `BitstreamFilteringCodecAdapterFactory` 同时覆盖 `video/dolby-vision` 与 `video/hevc`（修复之前仅作用于杜比视界而遗漏纯 HDR10+ HEVC 轨道的问题），并清理 `KEY_HDR10_PLUS_INFO`；MPV 路径由自身渲染器处理。
+- **优先使用内置 FFmpeg 音频扩展并兜底立体声限幅**：LOK 兼容模式下默认优先走 `EXTENSION_RENDERER_MODE_PREFER` 启用 `FfmpegAudioRenderer`（除非手动禁用扩展），并在回退 Direct Stream 的转码配置中限制 `maxAudioChannels = "2"`，避免服务端输出 `-ac 6`。
 - **HDR10 / HDR10+ 使用 SDR 窗口**：避免 Hi3751 的异常 HDR10 显示通路；杜比视界不改。
+- **可选剥离 HEVC `ColorInfo`（A/B 开关）与完整编解码日志**：实验性设置中新增 **Strip HDR color metadata from MediaCodec format**（默认关闭），若部分纯 HDR10 片源仍花屏可开启模拟 MX Player HW+ 的最小化 `MediaFormat` 配置；同时日志会记录 FFmpeg 扩展状态、codec adapter 与 `MediaFormat` 详情。
 - **默认关闭 ExoPlayer tunneling**：手动设置仍优先。
 - **15s / 40s 缓冲和 128MB 上限**：避免 2GB 内存被高码率缓冲吃满。
 - **播放失败带进度转交外部播放器**：优先 MX Player，其次 VLC；服务端完全不给 URL 时也会尝试兜底。
@@ -43,7 +45,8 @@ MPV 仅作为手动实验后端保留，不再强制选择。真机日志显示�
 设置 → 播放 → 实验性 中仍可：
 
 - 打开 **Disable Honor/HiSilicon compatibility mode** 回到上游行为，也可用于手动比较 ExoPlayer；
-- 打开 **Don't fall back to an external player** 关闭外部播放器兜底。
+- 打开 **Don't fall back to an external player** 关闭外部播放器兜底；
+- 打开 **Strip HDR color metadata from MediaCodec format** 在配置 HEVC 硬解时移除 HDR `ColorInfo`（仅当部分 HDR10 片源仍花屏时尝试）。
 
 ## 安装
 
@@ -65,7 +68,7 @@ MPV 仅作为手动实验后端保留，不再强制选择。真机日志显示�
 
 ## 验证重点
 
-1. 在播放设置中明确选择 **ExoPlayer**（本版已恢复后端选择权），播放页应显示 **Backend: EXO_PLAYER**、**Play method: DirectPlay**、原始容器 MKV。
+1. 在播放设置中确认播放器后端为 **ExoPlayer**（切勿使用 **MPV**，LOK 上 MPV 会退回 `mediacodec-copy` 导致 10bit HDR 花屏），且 **Media Extensions** 不要设为 Disabled；播放页应显示 **Backend: EXO_PLAYER**、**Play method: DirectPlay**、原始容器 MKV。
 2. 《蜘蛛侠》《绵羊侦探团》等 HDR10 / HDR10+ 片源不应再绿紫花屏。
 3. 《野兽之心》应能越过之前固定卡住的位置，E-AC3 由本机 FFmpeg 解码并混成立体声。
 4. 《超级少女》和杜比视界片源应保持正常。

@@ -46,6 +46,7 @@ import com.github.damontecres.wholphin.util.DolbyVisionProfile7Conversion
 import com.github.damontecres.wholphin.util.DolbyVisionProfile7ExtractorsFactory
 import com.github.damontecres.wholphin.util.DolbyVisionProfile7Filter
 import com.github.damontecres.wholphin.util.Hdr10PlusMaskingFilter
+import com.github.damontecres.wholphin.util.HevcColorInfoStripExtractorsFactory
 import com.github.damontecres.wholphin.util.WholphinDispatchers
 import com.github.damontecres.wholphin.util.profile.lokSeriesCompatActive
 import com.google.common.util.concurrent.Futures
@@ -133,19 +134,49 @@ class PlayerFactory
                             convertDolbyVisionProfile7,
                         )
                         val rendererMode =
-                            when (extensions) {
-                                MediaExtensionStatus.MES_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-                                MediaExtensionStatus.MES_PREFERRED -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-                                MediaExtensionStatus.MES_DISABLED -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
-                                else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                            when {
+                                extensions == MediaExtensionStatus.MES_DISABLED -> {
+                                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                                }
+
+                                lokSeriesCompat || extensions == MediaExtensionStatus.MES_PREFERRED -> {
+                                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                                }
+
+                                extensions == MediaExtensionStatus.MES_FALLBACK -> {
+                                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                                }
+
+                                else -> {
+                                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                                }
                             }
+                        val stripHevcColorInfo =
+                            lokSeriesCompat &&
+                                (appPreferences.experimentalPreferences.get { stripLokHevcColorInfo } ?: false)
+                        if (lokSeriesCompat) {
+                            runCatching {
+                                val ffmpegLib = Class.forName("androidx.media3.decoder.ffmpeg.FfmpegLibrary")
+                                val isAvailable = ffmpegLib.getMethod("isAvailable").invoke(null) as? Boolean
+                                val version = ffmpegLib.getMethod("getVersion").invoke(null) as? String
+                                Timber.i("LOK FFmpeg extension status: available=%s, version=%s", isAvailable, version)
+                            }.onFailure { ex ->
+                                Timber.w(ex, "LOK FFmpeg extension probe failed")
+                            }
+                        }
                         val dataSourceFactory = DefaultDataSource.Factory(context)
                         val extractorsFactory = createExtractorsFactory()
 
-                        // Applied outermost so that a profile 7 track is advertised as 8.1 whichever
-                        // extractor, media3's own or libass's Matroska replacement, produced it
-                        fun ExtractorsFactory.forDolbyVision(): ExtractorsFactory =
-                            if (convertDolbyVisionProfile7) DolbyVisionProfile7ExtractorsFactory(this) else this
+                        // Applied outermost so that a profile 7 track is advertised as 8.1 and
+                        // optional LOK HEVC ColorInfo stripping runs regardless of extractor type
+                        fun ExtractorsFactory.forLokAndDolbyVision(): ExtractorsFactory {
+                            var wrapped =
+                                if (convertDolbyVisionProfile7) DolbyVisionProfile7ExtractorsFactory(this) else this
+                            if (stripHevcColorInfo) {
+                                wrapped = HevcColorInfoStripExtractorsFactory(wrapped)
+                            }
+                            return wrapped
+                        }
                         var renderersFactory: RenderersFactory =
                             WholphinRenderersFactory(
                                 context,
@@ -175,12 +206,12 @@ class PlayerFactory
                                         .withAssMkvSupport(
                                             assSubtitleParserFactory,
                                             assHandler,
-                                        ).forDolbyVision(),
+                                        ).forLokAndDolbyVision(),
                                 ).setSubtitleParserFactory(assSubtitleParserFactory)
                             } else {
                                 DefaultMediaSourceFactory(
                                     dataSourceFactory,
-                                    extractorsFactory.forDolbyVision(),
+                                    extractorsFactory.forLokAndDolbyVision(),
                                 )
                             }
                         // PCM processors do not run in offload mode. LOK needs the stereo downmix
@@ -192,11 +223,13 @@ class PlayerFactory
                             appPreferences.experimentalPreferences.get { videoTunnelingEnabled }
                                 ?: if (lokSeriesCompat) false else null
                         Timber.i(
-                            "Video playback config: lokCompat=%s, tunneling=%s, audioOffloadDisabled=%s, stereoPcm=%s",
+                            "Video playback config: lokCompat=%s, rendererMode=%s, tunneling=%s, audioOffloadDisabled=%s, stereoPcm=%s, stripHevcColorInfo=%s",
                             lokSeriesCompat,
+                            rendererMode,
                             tunneling,
                             disableAudioOffload,
                             lokSeriesCompat,
+                            stripHevcColorInfo,
                         )
                         val trackSelector =
                             createTrackSelector(
@@ -434,14 +467,24 @@ class WholphinRenderersFactory(
     ) {
         // The conversion goes first: it may shorten the access unit, and the masking then only
         // has to walk what is left of it
-        val bitstreamFilters =
+        val dolbyVisionFilters =
             buildList<BitstreamFilter> {
                 if (convertDolbyVisionProfile7) add(DolbyVisionProfile7Filter())
                 if (preferDolbyVisionOverHdr10Plus || stripHdr10PlusMetadata) add(Hdr10PlusMaskingFilter())
             }
+        val hevcFilters =
+            buildList<BitstreamFilter> {
+                if (stripHdr10PlusMetadata) add(Hdr10PlusMaskingFilter())
+            }
         val videoCodecAdapterFactory =
-            if (bitstreamFilters.isNotEmpty()) {
-                BitstreamFilteringCodecAdapterFactory(codecAdapterFactory, bitstreamFilters)
+            if (dolbyVisionFilters.isNotEmpty() || hevcFilters.isNotEmpty() || stripHdr10PlusMetadata) {
+                BitstreamFilteringCodecAdapterFactory(
+                    codecAdapterFactory,
+                    filters = dolbyVisionFilters,
+                    hevcFilters = hevcFilters,
+                    stripHdr10PlusFormatKey = stripHdr10PlusMetadata,
+                    logVideoCodecConfig = stripHdr10PlusMetadata,
+                )
             } else {
                 codecAdapterFactory
             }

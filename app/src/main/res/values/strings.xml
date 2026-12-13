@@ -419,6 +419,8 @@
     <string name="disable_lok350_compat_summary">Compatibility mode is on automatically on Honor LOK-series TVs. Turn it off to get the stock playback behavior back</string>
     <string name="disable_external_player_fallback">Don\'t fall back to an external player</string>
     <string name="disable_external_player_fallback_summary">On Honor LOK-series TVs, titles this device cannot decode are opened in the external player set under Playback (MX Player, VLC, ...) instead of asking the server to transcode. Turn this on to show the playback error instead</string>
+    <string name="strip_lok_hevc_color_info">Strip HDR color metadata from MediaCodec format</string>
+    <string name="strip_lok_hevc_color_info_summary">On Honor LOK-series TVs, omit HDR ColorInfo and static metadata when configuring the HEVC hardware decoder (matching MX Player HW+ behavior) if plain HDR10 still garbles</string>
     <string name="hdr_formats">HDR formats</string>
     <string name="hdr10_override">HDR10</string>
     <string name="hdr10_plus_override">HDR10+</string>
