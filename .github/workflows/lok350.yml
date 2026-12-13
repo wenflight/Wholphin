@@ -2,14 +2,19 @@ name: LOK-350 Release & Upstream Sync
 
 on:
   schedule:
-    # Check upstream daily at 20:00 UTC (04:00 CST)
+    # Check upstream official Releases daily at 20:00 UTC (04:00 CST)
     - cron: "0 20 * * *"
   workflow_dispatch:
     inputs:
       sync_upstream:
-        description: "Sync upstream damontecres/Wholphin main before building"
+        description: "Check and merge latest upstream official Release before building"
         required: false
         default: true
+        type: boolean
+      force_build:
+        description: "Build and publish even if no new upstream Release is found"
+        required: false
+        default: false
         type: boolean
   push:
     branches:
@@ -37,6 +42,7 @@ jobs:
       upstream_merged: ${{ steps.sync.outputs.upstream_merged }}
       prev_head: ${{ steps.sync.outputs.prev_head }}
       new_head: ${{ steps.sync.outputs.new_head }}
+      upstream_release_tag: ${{ steps.sync.outputs.upstream_release_tag }}
       upstream_sha: ${{ steps.sync.outputs.upstream_sha }}
     steps:
       - name: Checkout lok350
@@ -45,30 +51,41 @@ jobs:
           ref: lok350
           fetch-depth: 0
 
-      - name: Sync upstream damontecres/Wholphin main
+      - name: Check and sync upstream official Release
         id: sync
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          git fetch https://github.com/damontecres/Wholphin.git main --tags --force
-          UPSTREAM_SHA=$(git rev-parse --short FETCH_HEAD)
+          UPSTREAM_RELEASE_TAG=$(gh api repos/damontecres/Wholphin/releases/latest --jq .tag_name)
+          if [[ -z "$UPSTREAM_RELEASE_TAG" ]]; then
+            echo "Failed to resolve latest upstream release tag."
+            exit 1
+          fi
+
+          git fetch https://github.com/damontecres/Wholphin.git 'refs/tags/v*:refs/tags/v*' --force
+          git fetch https://github.com/damontecres/Wholphin.git "refs/tags/${UPSTREAM_RELEASE_TAG}:refs/tags/${UPSTREAM_RELEASE_TAG}" --force
+
+          TARGET_REF="refs/tags/${UPSTREAM_RELEASE_TAG}^{commit}"
+          UPSTREAM_SHA=$(git rev-parse --short "$TARGET_REF")
+          echo "upstream_release_tag=${UPSTREAM_RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
 
           EVENT_NAME="${{ github.event_name }}"
           SYNC_INPUT="${{ inputs.sync_upstream }}"
+          FORCE_BUILD="${{ inputs.force_build }}"
           PREV_HEAD=$(git rev-parse HEAD)
           echo "prev_head=${PREV_HEAD}" >> "$GITHUB_OUTPUT"
 
           if [[ "$EVENT_NAME" == "schedule" || ( "$EVENT_NAME" == "workflow_dispatch" && "$SYNC_INPUT" != "false" ) ]]; then
-            if git merge-base --is-ancestor FETCH_HEAD HEAD; then
-              echo "Already up to date with upstream main (${UPSTREAM_SHA})."
+            if git merge-base --is-ancestor "$TARGET_REF" HEAD; then
+              echo "Already up to date with upstream release ${UPSTREAM_RELEASE_TAG}."
               echo "upstream_merged=false" >> "$GITHUB_OUTPUT"
               echo "new_head=${PREV_HEAD}" >> "$GITHUB_OUTPUT"
-              if [[ "$EVENT_NAME" == "schedule" ]]; then
-                echo "should_build=false" >> "$GITHUB_OUTPUT"
-              else
+              if [[ "$EVENT_NAME" == "workflow_dispatch" && "$FORCE_BUILD" == "true" ]]; then
                 echo "should_build=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "should_build=false" >> "$GITHUB_OUTPUT"
               fi
               exit 0
             fi
@@ -76,10 +93,10 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-            if git merge --no-edit FETCH_HEAD; then
+            if git merge --no-edit "$TARGET_REF" -m "Merge upstream release ${UPSTREAM_RELEASE_TAG}"; then
               git push origin HEAD:refs/heads/lok350
               NEW_HEAD=$(git rev-parse HEAD)
-              echo "Merged upstream main (${UPSTREAM_SHA}) -> ${NEW_HEAD}"
+              echo "Merged upstream release ${UPSTREAM_RELEASE_TAG} (${UPSTREAM_SHA}) -> ${NEW_HEAD}"
               echo "upstream_merged=true" >> "$GITHUB_OUTPUT"
               echo "new_head=${NEW_HEAD}" >> "$GITHUB_OUTPUT"
               echo "should_build=true" >> "$GITHUB_OUTPUT"
@@ -87,7 +104,7 @@ jobs:
               CONFLICTS=$(git diff --name-only --diff-filter=U || true)
               git merge --abort || true
               {
-                echo "每日自动合并上游 \`damontecres/Wholphin@main\`（\`${UPSTREAM_SHA}\`）到 \`lok350\` 时发生冲突，已自动中止合并，本次未发布新版本。"
+                echo "每日自动合并上游 \`damontecres/Wholphin\` 正式版 \`${UPSTREAM_RELEASE_TAG}\`（\`${UPSTREAM_SHA}\`）到 \`lok350\` 时发生冲突，已自动中止合并，本次未发布新版本。"
                 echo ""
                 echo "### 冲突文件"
                 while IFS= read -r file; do
@@ -97,7 +114,7 @@ jobs:
                 echo "- 触发工作流：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
               } > conflict_issue.md
               gh issue create \
-                --title "上游同步合并冲突 (upstream ${UPSTREAM_SHA})" \
+                --title "上游版本 ${UPSTREAM_RELEASE_TAG} 同步合并冲突" \
                 --body-file conflict_issue.md || true
               echo "should_build=false" >> "$GITHUB_OUTPUT"
               exit 1
@@ -127,16 +144,24 @@ jobs:
       - name: Compute version metadata
         run: |
           set -euo pipefail
-          git fetch https://github.com/damontecres/Wholphin.git main --tags --force
+          UPSTREAM_RELEASE_TAG="${{ needs.sync.outputs.upstream_release_tag }}"
+          git fetch https://github.com/damontecres/Wholphin.git 'refs/tags/v*:refs/tags/v*' --force
+          if [[ -n "$UPSTREAM_RELEASE_TAG" ]]; then
+            git fetch https://github.com/damontecres/Wholphin.git "refs/tags/${UPSTREAM_RELEASE_TAG}:refs/tags/${UPSTREAM_RELEASE_TAG}" --force
+          fi
           LATEST_TAG=$(git describe --tags --match 'v*' --abbrev=0)
           VERSION_NAME=$(git describe --tags --match 'v*' --long)
           VERSION_CODE=$(git rev-list --count HEAD)
-          UPSTREAM_SHA=$(git rev-parse --short FETCH_HEAD)
+          UPSTREAM_SHA="${{ needs.sync.outputs.upstream_sha }}"
+          if [[ -z "$UPSTREAM_SHA" ]]; then
+            UPSTREAM_SHA=$(git rev-parse --short "refs/tags/${LATEST_TAG}^{commit}")
+          fi
           TAG_NAME="lok350-${VERSION_NAME}"
 
           echo "LATEST_TAG=${LATEST_TAG}" >> "$GITHUB_ENV"
           echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "UPSTREAM_RELEASE_TAG=${UPSTREAM_RELEASE_TAG:-$LATEST_TAG}" >> "$GITHUB_ENV"
           echo "UPSTREAM_SHA=${UPSTREAM_SHA}" >> "$GITHUB_ENV"
           echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
           echo "Built version: ${VERSION_NAME} (versionCode=${VERSION_CODE}, tag=${TAG_NAME})"
@@ -174,26 +199,34 @@ jobs:
           ls -lh dist/
 
       - name: Generate release changelog
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           UPSTREAM_MERGED="${{ needs.sync.outputs.upstream_merged }}"
           PREV_HEAD="${{ needs.sync.outputs.prev_head }}"
 
           {
-            echo "基于上游 \`damontecres/Wholphin\`（基准版本 \`${LATEST_TAG}\` / 提交 \`${UPSTREAM_SHA}\`）构建的荣耀智慧屏 \`LOK-350\` 正式兼容发行版（\`versionCode: ${VERSION_CODE}\`）。"
+            echo "基于上游 \`damontecres/Wholphin\`（正式版本 \`${UPSTREAM_RELEASE_TAG}\` / 提交 \`${UPSTREAM_SHA}\`）构建的荣耀智慧屏 \`LOK-350\` 正式兼容发行版（\`versionCode: ${VERSION_CODE}\`）。"
             echo ""
-            echo "### 更新日志"
-            if [[ "$UPSTREAM_MERGED" == "true" && -n "$PREV_HEAD" ]]; then
-              COMMITS=$(git log --no-merges --pretty=format:"- %s (%h)" "${PREV_HEAD}..FETCH_HEAD" | head -n 20 || true)
-            else
-              COMMITS=$(git log --no-merges --pretty=format:"- %s (%h)" "${LATEST_TAG}..FETCH_HEAD" | head -n 15 || true)
-            fi
-            if [[ -n "$COMMITS" ]]; then
-              echo "**上游同步变更：**"
-              echo "$COMMITS"
+            if [[ "$UPSTREAM_MERGED" == "true" ]]; then
+              echo "### 上游版本 ${UPSTREAM_RELEASE_TAG} 更新日志"
+              UPSTREAM_BODY=$(gh api "repos/damontecres/Wholphin/releases/tags/${UPSTREAM_RELEASE_TAG}" --jq .body || true)
+              if [[ -n "$UPSTREAM_BODY" ]]; then
+                echo "$UPSTREAM_BODY"
+              elif [[ -n "$PREV_HEAD" ]]; then
+                git log --no-merges --pretty=format:"- %s (%h)" "${PREV_HEAD}..refs/tags/${UPSTREAM_RELEASE_TAG}^{commit}" | head -n 20 || true
+              fi
               echo ""
+            else
+              echo "### 更新日志"
+              COMMITS=$(git log --no-merges --pretty=format:"- %s (%h)" "${LATEST_TAG}..HEAD" | head -n 15 || true)
+              if [[ -n "$COMMITS" ]]; then
+                echo "$COMMITS"
+                echo ""
+              fi
             fi
-            echo "**LOK-350 兼容适配与版本特性：**"
+            echo "### 荣耀智慧屏 LOK-350 兼容适配"
             echo "- 默认针对荣耀智慧屏 X1（\`LOK-350\` / 鸿鹄 818）启用 ExoPlayer 兼容通路，剥离导致 \`OMX.hisi.video.decoder.hevc\` 花屏的 HDR \`ColorInfo\` 与 HDR10+ SEI 动态元数据，并强制保持 SDR 显示窗口"
             echo "- 支持将含 HDR10 基础层的杜比视界 Profile 8（\`dvhe.08\` / \`dvh1.08\`）自动降级为 HEVC 直连播放，解决花屏问题"
             echo "- 内置 FFmpeg 音频扩展优先解码 E-AC3 / AC3 / DTS / TrueHD 并在本地混音为立体声（规避海思多声道 AudioTrack 报错），回退流同时限制为双声道输出"

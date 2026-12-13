@@ -58,7 +58,7 @@ MPV 仅作为手动实验后端保留，不再强制选择。真机日志显示�
 
 工作流 [.github/workflows/lok350.yml](.github/workflows/lok350.yml) 已配置为：
 
-1. **每日定时同步上游**：每天 UTC 20:00（北京时间次日 04:00）自动拉取 `damontecres/Wholphin` 的 `main` 分支并合并进 `lok350`；仅当上游有新提交时才会触发编译发布（若出现合并冲突会自动中止并在本仓库创建 Issue 提醒）。
+1. **每日定时检查上游正式 Release**：每天 UTC 20:00（北京时间次日 04:00）自动查询 `damontecres/Wholphin` 的最新正式版 Release（`releases/latest`，忽略 `main` 分支开发提交和预发布版）；仅当上游发布新的正式 Release 时，才将该 Release 标签合并进 `lok350` 并自动编译发布签名 Release APK（若出现合并冲突会自动中止并在本仓库创建 Issue 提醒）。
 2. **手动/推送触发**：向 `lok350` 分支推送提交，或在 Actions 中手动运行 `LOK-350 Release & Upstream Sync`，均会编译签名 Release APK 并发布到 Releases。
 
 本地编译 Release 版需要 JDK 21 + Android SDK（compileSdk 37）：
