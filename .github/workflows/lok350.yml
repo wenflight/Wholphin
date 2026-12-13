@@ -1,7 +1,16 @@
-name: LOK-350 build
+name: LOK-350 Release & Upstream Sync
 
 on:
+  schedule:
+    # Check upstream daily at 20:00 UTC (04:00 CST)
+    - cron: "0 20 * * *"
   workflow_dispatch:
+    inputs:
+      sync_upstream:
+        description: "Sync upstream damontecres/Wholphin main before building"
+        required: false
+        default: true
+        type: boolean
   push:
     branches:
       - lok350
@@ -12,49 +21,208 @@ defaults:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
-  GRADLE_OPTS: "-Dorg.gradle.jvmargs='-Xmx6g -XX:MaxMetaspaceSize=1024m'"
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs='-Xmx12g -XX:MaxMetaspaceSize=1024m'"
 
 jobs:
-  build:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    outputs:
+      should_build: ${{ steps.sync.outputs.should_build }}
+      upstream_merged: ${{ steps.sync.outputs.upstream_merged }}
+      prev_head: ${{ steps.sync.outputs.prev_head }}
+      new_head: ${{ steps.sync.outputs.new_head }}
+      upstream_sha: ${{ steps.sync.outputs.upstream_sha }}
+    steps:
+      - name: Checkout lok350
+        uses: actions/checkout@v4
+        with:
+          ref: lok350
+          fetch-depth: 0
+
+      - name: Sync upstream damontecres/Wholphin main
+        id: sync
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch https://github.com/damontecres/Wholphin.git main --tags --force
+          UPSTREAM_SHA=$(git rev-parse --short FETCH_HEAD)
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+
+          EVENT_NAME="${{ github.event_name }}"
+          SYNC_INPUT="${{ inputs.sync_upstream }}"
+          PREV_HEAD=$(git rev-parse HEAD)
+          echo "prev_head=${PREV_HEAD}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$EVENT_NAME" == "schedule" || ( "$EVENT_NAME" == "workflow_dispatch" && "$SYNC_INPUT" != "false" ) ]]; then
+            if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+              echo "Already up to date with upstream main (${UPSTREAM_SHA})."
+              echo "upstream_merged=false" >> "$GITHUB_OUTPUT"
+              echo "new_head=${PREV_HEAD}" >> "$GITHUB_OUTPUT"
+              if [[ "$EVENT_NAME" == "schedule" ]]; then
+                echo "should_build=false" >> "$GITHUB_OUTPUT"
+              else
+                echo "should_build=true" >> "$GITHUB_OUTPUT"
+              fi
+              exit 0
+            fi
+
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+            if git merge --no-edit FETCH_HEAD; then
+              git push origin HEAD:refs/heads/lok350
+              NEW_HEAD=$(git rev-parse HEAD)
+              echo "Merged upstream main (${UPSTREAM_SHA}) -> ${NEW_HEAD}"
+              echo "upstream_merged=true" >> "$GITHUB_OUTPUT"
+              echo "new_head=${NEW_HEAD}" >> "$GITHUB_OUTPUT"
+              echo "should_build=true" >> "$GITHUB_OUTPUT"
+            else
+              CONFLICTS=$(git diff --name-only --diff-filter=U || true)
+              git merge --abort || true
+              {
+                echo "每日自动合并上游 \`damontecres/Wholphin@main\`（\`${UPSTREAM_SHA}\`）到 \`lok350\` 时发生冲突，已自动中止合并，本次未发布新版本。"
+                echo ""
+                echo "### 冲突文件"
+                while IFS= read -r file; do
+                  [[ -n "$file" ]] && echo "- \`${file}\`"
+                done <<< "$CONFLICTS"
+                echo ""
+                echo "- 触发工作流：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+              } > conflict_issue.md
+              gh issue create \
+                --title "上游同步合并冲突 (upstream ${UPSTREAM_SHA})" \
+                --body-file conflict_issue.md || true
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+          else
+            echo "upstream_merged=false" >> "$GITHUB_OUTPUT"
+            echo "new_head=${PREV_HEAD}" >> "$GITHUB_OUTPUT"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: sync
+    if: needs.sync.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Checkout the code
+      - name: Checkout target commit
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.sync.outputs.new_head || 'lok350' }}
           fetch-depth: 0
 
       - name: Setup
         uses: ./.github/actions/setup
 
-      - name: Build debug APK
-        run: ./gradlew assembleDefaultDebug --stacktrace
-
-      - name: Collect APKs
+      - name: Compute version metadata
         run: |
-          mkdir -p dist
-          find app/build/outputs/apk -name '*.apk' -exec cp {} dist/ \;
-          ls -l dist
-          sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
+          set -euo pipefail
+          git fetch https://github.com/damontecres/Wholphin.git main --tags --force
+          LATEST_TAG=$(git describe --tags --match 'v*' --abbrev=0)
+          VERSION_NAME=$(git describe --tags --match 'v*' --long)
+          VERSION_CODE=$(git rev-list --count HEAD)
+          UPSTREAM_SHA=$(git rev-parse --short FETCH_HEAD)
+          TAG_NAME="lok350-${VERSION_NAME}"
 
-      - name: Upload APKs as workflow artifact
+          echo "LATEST_TAG=${LATEST_TAG}" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "UPSTREAM_SHA=${UPSTREAM_SHA}" >> "$GITHUB_ENV"
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+          echo "Built version: ${VERSION_NAME} (versionCode=${VERSION_CODE}, tag=${TAG_NAME})"
+
+      - name: Build signed release APK
+        env:
+          CI: "true"
+          KEY_ALIAS: "${{ secrets.KEY_ALIAS }}"
+          KEY_PASSWORD: "${{ secrets.KEY_PASSWORD }}"
+          KEY_STORE_PASSWORD: "${{ secrets.KEY_STORE_PASSWORD }}"
+          SIGNING_KEY: "${{ secrets.SIGNING_KEY }}"
+        run: ./gradlew assembleDefaultRelease --stacktrace
+
+      - name: Verify APK signatures
+        run: |
+          set -euo pipefail
+          find app/build/outputs/apk -name '*.apk' -print0 | xargs -t -0 -n1 \
+            "${{ env.ANDROID_SDK_ROOT }}/build-tools/${{ env.BUILD_TOOLS_VERSION }}/apksigner" \
+            verify --verbose --print-certs
+
+      - name: Collect APKs and checksums
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find app/build/outputs/apk -name '*.apk' -print0 |
+            while IFS= read -r -d '' line; do
+              cp "$line" dist/
+              short_name="$(basename "$line" | sed -E 's/-default-release-[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+-g[a-fA-F0-9]+)?-[0-9]+//')"
+              echo "$line => dist/$short_name"
+              cp "$line" "dist/$short_name"
+            done
+          test -f dist/Wholphin-arm64-v8a.apk
+          test -f dist/Wholphin.apk
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Generate release changelog
+        run: |
+          set -euo pipefail
+          UPSTREAM_MERGED="${{ needs.sync.outputs.upstream_merged }}"
+          PREV_HEAD="${{ needs.sync.outputs.prev_head }}"
+
+          {
+            echo "基于上游 \`damontecres/Wholphin\`（基准版本 \`${LATEST_TAG}\` / 提交 \`${UPSTREAM_SHA}\`）构建的荣耀智慧屏 \`LOK-350\` 正式兼容发行版（\`versionCode: ${VERSION_CODE}\`）。"
+            echo ""
+            echo "### 更新日志"
+            if [[ "$UPSTREAM_MERGED" == "true" && -n "$PREV_HEAD" ]]; then
+              COMMITS=$(git log --no-merges --pretty=format:"- %s (%h)" "${PREV_HEAD}..FETCH_HEAD" | head -n 20 || true)
+            else
+              COMMITS=$(git log --no-merges --pretty=format:"- %s (%h)" "${LATEST_TAG}..FETCH_HEAD" | head -n 15 || true)
+            fi
+            if [[ -n "$COMMITS" ]]; then
+              echo "**上游同步变更：**"
+              echo "$COMMITS"
+              echo ""
+            fi
+            echo "**LOK-350 兼容适配与版本特性：**"
+            echo "- 默认针对荣耀智慧屏 X1（\`LOK-350\` / 鸿鹄 818）启用 ExoPlayer 兼容通路，剥离导致 \`OMX.hisi.video.decoder.hevc\` 花屏的 HDR \`ColorInfo\` 与 HDR10+ SEI 动态元数据，并强制保持 SDR 显示窗口"
+            echo "- 支持将含 HDR10 基础层的杜比视界 Profile 8（\`dvhe.08\` / \`dvh1.08\`）自动降级为 HEVC 直连播放，解决花屏问题"
+            echo "- 内置 FFmpeg 音频扩展优先解码 E-AC3 / AC3 / DTS / TrueHD 并在本地混音为立体声（规避海思多声道 AudioTrack 报错），回退流同时限制为双声道输出"
+            echo "- 应用内自动更新已切换至本仓库正式发行版（\`wenflight/Wholphin\`），支持后续直接在电视端检测并一键更新"
+            echo ""
+            echo "### 安装说明"
+            echo "- 荣耀智慧屏 \`LOK-350\` 推荐下载 \`Wholphin-arm64-v8a.apk\`（通用设备请使用 \`Wholphin.apk\`）。"
+            echo "- **首次从原版或 Debug 测试版切换安装本 Release 版时，因签名不同需先卸载旧版**；后续版本可通过应用内自动更新直接覆盖升级。"
+          } > release_notes.md
+          cat release_notes.md
+
+      - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: wholphin-lok350
-          path: dist/*
+          name: wholphin-lok350-release
+          path: |
+            dist/*
+            app/build/outputs/mapping/defaultRelease/mapping.txt
           compression-level: 0
 
-      - name: Publish / update the lok350 release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete lok350 --cleanup-tag -y || true
-          gh release create lok350 \
-            --prerelease --latest=false \
-            --title "LOK-350 build $(date -u +%Y-%m-%dT%H:%MZ)" \
-            --notes-file FORK_LOK350.md \
+          set -euo pipefail
+          gh release delete "${TAG_NAME}" --cleanup-tag -y || true
+          gh release create "${TAG_NAME}" \
+            --latest \
+            --title "${VERSION_NAME}" \
+            --target lok350 \
+            --notes-file release_notes.md \
             dist/*.apk dist/SHA256SUMS.txt

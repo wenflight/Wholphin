@@ -48,20 +48,23 @@ MPV 仅作为手动实验后端保留，不再强制选择。真机日志显示�
 - 打开 **Don't fall back to an external player** 关闭外部播放器兜底；
 - 打开 **Keep HDR color metadata in MediaCodec format** 仅用于调试对比（关闭状态下默认剥离 HDR `ColorInfo` 并降级 Profile 8）。
 
-## 安装
+## 安装与自动更新
 
-下载 `Wholphin-default-debug-*.apk`，用 U 盘、当贝市场或 `adb install` 安装。电视是 arm64 时可以优先下载带 `-arm64-v8a` 的分包，体积较小；不确定时使用不带 ABI 后缀的通用包。
+- 从 [Releases](https://github.com/wenflight/Wholphin/releases/latest) 下载 `Wholphin-arm64-v8a.apk`（推荐）或通用包 `Wholphin.apk`，用 U 盘、当贝市场或 `adb install` 安装。
+- 本分支构建的是使用独立签名密钥签名的 **正式 Release 版**（包名与官方一致：`com.github.damontecres.wholphin`），应用内自动更新默认指向 `wenflight/Wholphin`，后续每日同步上游产生新版本后可直接在电视端自动检查并覆盖升级。
+- **首次从官方原版或早期 Debug 测试版切换安装本版时，因应用签名不同，需先卸载旧版再安装。**
 
-这是 **debug 构建**，包名是 `com.github.damontecres.wholphin.debug`，可以与官方版共存。首次安装需要允许“安装未知来源应用”。
+## 自动同步上游与重新编译
 
-## 自己重新编译
+工作流 [.github/workflows/lok350.yml](.github/workflows/lok350.yml) 已配置为：
 
-推送到本仓库的 `lok350` 分支，或手动触发 Actions 的 `LOK-350 build`，就会编译并更新 Releases 里的 `lok350` 标签。
+1. **每日定时同步上游**：每天 UTC 20:00（北京时间次日 04:00）自动拉取 `damontecres/Wholphin` 的 `main` 分支并合并进 `lok350`；仅当上游有新提交时才会触发编译发布（若出现合并冲突会自动中止并在本仓库创建 Issue 提醒）。
+2. **手动/推送触发**：向 `lok350` 分支推送提交，或在 Actions 中手动运行 `LOK-350 Release & Upstream Sync`，均会编译签名 Release APK 并发布到 Releases。
 
-本地编译需要 JDK 21 + Android SDK（compileSdk 37）：
+本地编译 Release 版需要 JDK 21 + Android SDK（compileSdk 37）：
 
 ```bash
-./gradlew assembleDefaultDebug
+./gradlew assembleDefaultRelease
 ```
 
 解码扩展已随仓库放在 `app/libs`，Gradle 会优先使用这些本地 AAR，不需要 `WholphinExtensionsUsername/Password`。
