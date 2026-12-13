@@ -19,12 +19,13 @@ import androidx.media3.extractor.TrackOutput
 import timber.log.Timber
 
 /**
- * Strips [Format.colorInfo] from HEVC video tracks before they reach `MediaCodec.configure()`.
+ * Strips [Format.colorInfo] from HEVC and Dolby Vision video tracks before they reach
+ * `MediaCodec.configure()`, and downgrades HDR10-compatible Dolby Vision Profile 8 (`dvhe.08` /
+ * `dvh1.08`) tracks to plain HEVC so HiSilicon/HarmonyOS TVs decode their HDR10 base layer cleanly.
  *
  * When `colorInfo` is cleared, ExoPlayer omits `KEY_COLOR_STANDARD`, `KEY_COLOR_TRANSFER`,
  * `KEY_COLOR_RANGE`, and `KEY_HDR_STATIC_INFO` from the `MediaFormat`, matching the minimal format
- * configuration used by players like MX Player HW+ on HiSilicon/HarmonyOS TVs. Dolby Vision and
- * non-HEVC tracks are left untouched.
+ * configuration used by players like MX Player HW+ on HiSilicon/HarmonyOS TVs.
  */
 class HevcColorInfoStripExtractorsFactory(
     delegate: ExtractorsFactory,
@@ -65,14 +66,50 @@ internal class HevcColorInfoStripTrackOutput(
 ) : ForwardingTrackOutput(delegate) {
     override fun format(format: Format) {
         val stripped =
-            if (format.sampleMimeType == MimeTypes.VIDEO_H265 && format.colorInfo != null) {
-                Timber.i(
-                    "Stripping HEVC ColorInfo (%s) for HiSilicon MediaCodec compatibility",
-                    format.colorInfo,
-                )
-                format.buildUpon().setColorInfo(null).build()
-            } else {
-                format
+            when (format.sampleMimeType) {
+                MimeTypes.VIDEO_H265 -> {
+                    if (format.colorInfo != null) {
+                        Timber.i(
+                            "Stripping HEVC ColorInfo (%s) for HiSilicon MediaCodec compatibility",
+                            format.colorInfo,
+                        )
+                        format.buildUpon().setColorInfo(null).build()
+                    } else {
+                        format
+                    }
+                }
+
+                MimeTypes.VIDEO_DOLBY_VISION -> {
+                    val codecs = format.codecs.orEmpty()
+                    if (codecs.startsWith("dvhe.08", ignoreCase = true) ||
+                        codecs.startsWith("dvh1.08", ignoreCase = true)
+                    ) {
+                        Timber.i(
+                            "Downgrading Dolby Vision Profile 8 (%s) to HEVC and stripping ColorInfo (%s) for HiSilicon compatibility",
+                            format.codecs,
+                            format.colorInfo,
+                        )
+                        format
+                            .buildUpon()
+                            .setSampleMimeType(MimeTypes.VIDEO_H265)
+                            .setCodecs(null)
+                            .setColorInfo(null)
+                            .build()
+                    } else if (format.colorInfo != null) {
+                        Timber.i(
+                            "Stripping Dolby Vision (%s) ColorInfo (%s) for HiSilicon MediaCodec compatibility",
+                            format.codecs,
+                            format.colorInfo,
+                        )
+                        format.buildUpon().setColorInfo(null).build()
+                    } else {
+                        format
+                    }
+                }
+
+                else -> {
+                    format
+                }
             }
         super.format(stripped)
     }

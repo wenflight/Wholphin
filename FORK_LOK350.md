@@ -12,10 +12,11 @@
 
 LOK 上推荐使用 **ExoPlayer + FFmpeg 音频扩展**，视频优先走原始文件的 **Direct Play**：
 
-- 视频不重编码、不重封装，保留原始 MKV 及 HDR 色彩信息；
+- 视频不重编码、不重封装，保留原始 MKV，由客户端剥离导致海思 `OMX.hisi.video.decoder.hevc` 花屏的 HDR `ColorInfo` 元数据；
+- 兼容层默认将含 HDR10 兼容层的杜比视界 Profile 8（`dvhe.08` / `dvh1.08`，即 `DOVIWithHDR10` / `DOVIWithHDR10Plus`）降级走普通 HEVC 解码，并同样剥离 `ColorInfo` 与 HDR10+ SEI，使其与 HDR10/HDR10+ 使用同一条已验证正常的播放路径；仅纯杜比视界 Profile 5（`dvhe.05`，无 HDR10 基础层）在不支持杜比视界的电视上无法通过直连还原准确色彩；
 - E-AC3、AC3、DTS、TrueHD 等音频由客户端自带解码器处理，不再因为系统 MediaCodec 不认 E-AC3 而要求服务端转音频；
 - 多声道 PCM 由 Media3 的恒定功率混音矩阵在客户端转成立体声，保留中置对白，避开海思 AudioFlinger 创建 6 声道 AudioTrack 时的 `createTrack returned error -38`；这条路径强制关闭不支持 PCM 处理的 audio offload；
-- HDR10 / HDR10+ 保持 SDR 窗口，杜比视界保留已经真机验证正常的 HDR 窗口路径。
+- 所有 HDR10 / HDR10+ / Profile 8 均强制保持 SDR 窗口。
 
 MPV 仅作为手动实验后端保留，不再强制选择。真机日志显示它在这台电视上会直接 Surface 解码启动失败，随后退到 `mediacodec-copy`，把 Main10 转成 8bit NV12 并错误标记为 BT.709，导致 HDR 和杜比视界全部花屏。
 
@@ -36,8 +37,7 @@ MPV 仅作为手动实验后端保留，不再强制选择。真机日志显示�
 - **海思解码器排序**：ExoPlayer 回退路径剔除会虚报能力的软解，优先硬件 Codec2，其次 OMX。
 - **HDR10+ 动态元数据剥离**：通过 `BitstreamFilteringCodecAdapterFactory` 同时覆盖 `video/dolby-vision` 与 `video/hevc`（修复之前仅作用于杜比视界而遗漏纯 HDR10+ HEVC 轨道的问题），并清理 `KEY_HDR10_PLUS_INFO`；MPV 路径由自身渲染器处理。
 - **优先使用内置 FFmpeg 音频扩展并兜底立体声限幅**：LOK 兼容模式下默认优先走 `EXTENSION_RENDERER_MODE_PREFER` 启用 `FfmpegAudioRenderer`（除非手动禁用扩展），并在回退 Direct Stream 的转码配置中限制 `maxAudioChannels = "2"`，避免服务端输出 `-ac 6`。
-- **HDR10 / HDR10+ 使用 SDR 窗口**：避免 Hi3751 的异常 HDR10 显示通路；杜比视界不改。
-- **可选剥离 HEVC `ColorInfo`（A/B 开关）与完整编解码日志**：实验性设置中新增 **Strip HDR color metadata from MediaCodec format**（默认关闭），若部分纯 HDR10 片源仍花屏可开启模拟 MX Player HW+ 的最小化 `MediaFormat` 配置；同时日志会记录 FFmpeg 扩展状态、codec adapter 与 `MediaFormat` 详情。
+- **默认剥离 HDR `ColorInfo` 并降级杜比视界 Profile 8（开箱即用）**：LOK 兼容模式下默认开启 `HevcColorInfoStripExtractorsFactory`，在 `MediaCodec.configure()` 前省略 HDR `ColorInfo`（匹配 MX Player HW+ 最小化配置），并将 `dvhe.08` / `dvh1.08` 降级为普通 HEVC 走 HDR10 基础层，解决 HDR10 / HDR10+ / Profile 8 绿紫花屏；同时强制使用 SDR 窗口。实验性设置中保留了 **Keep HDR color metadata in MediaCodec format**（默认关闭）供调试切换。
 - **默认关闭 ExoPlayer tunneling**：手动设置仍优先。
 - **15s / 40s 缓冲和 128MB 上限**：避免 2GB 内存被高码率缓冲吃满。
 - **播放失败带进度转交外部播放器**：优先 MX Player，其次 VLC；服务端完全不给 URL 时也会尝试兜底。
@@ -46,7 +46,7 @@ MPV 仅作为手动实验后端保留，不再强制选择。真机日志显示�
 
 - 打开 **Disable Honor/HiSilicon compatibility mode** 回到上游行为，也可用于手动比较 ExoPlayer；
 - 打开 **Don't fall back to an external player** 关闭外部播放器兜底；
-- 打开 **Strip HDR color metadata from MediaCodec format** 在配置 HEVC 硬解时移除 HDR `ColorInfo`（仅当部分 HDR10 片源仍花屏时尝试）。
+- 打开 **Keep HDR color metadata in MediaCodec format** 仅用于调试对比（关闭状态下默认剥离 HDR `ColorInfo` 并降级 Profile 8）。
 
 ## 安装
 
@@ -68,9 +68,9 @@ MPV 仅作为手动实验后端保留，不再强制选择。真机日志显示�
 
 ## 验证重点
 
-1. 在播放设置中确认播放器后端为 **ExoPlayer**（切勿使用 **MPV**，LOK 上 MPV 会退回 `mediacodec-copy` 导致 10bit HDR 花屏），且 **Media Extensions** 不要设为 Disabled；播放页应显示 **Backend: EXO_PLAYER**、**Play method: DirectPlay**、原始容器 MKV。
-2. 《蜘蛛侠》《绵羊侦探团》等 HDR10 / HDR10+ 片源不应再绿紫花屏。
-3. 《野兽之心》应能越过之前固定卡住的位置，E-AC3 由本机 FFmpeg 解码并混成立体声。
-4. 《超级少女》和杜比视界片源应保持正常。
+1. 在播放设置中确认播放器后端为 **ExoPlayer**（切勿使用 **MPV**，LOK 上 MPV 会退回 `mediacodec-copy` 导致 10bit HDR 花屏），**Media Extensions** 不要设为 Disabled，且 **HDR formats** 保持默认 **Auto**（不要手动禁用 Dolby Vision，否则服务端会重封装而不是 DirectPlay Profile 8）；播放页应显示 **Backend: EXO_PLAYER**、**Play method: DirectPlay**、原始容器 MKV。
+2. 《蜘蛛侠》《绵羊侦探团》等 HDR10 / HDR10+ 片源应默认直接正常播放，无需再手动改实验开关。
+3. 《超级少女》《海洋奇缘》《星球大战》等 `DOVIWithHDR10` / `DOVIWithHDR10Plus`（Profile 8）片源应降级为 HEVC HDR10 基础层并正常出画，不再绿紫花屏。
+4. 《野兽之心》应能越过之前固定卡住的位置，E-AC3 由本机 FFmpeg 解码并混成立体声。
 
 如果仍有异常，请上传包含当次播放过程的日志，并注明片名和选择的后端；新版日志会记录实际后端、HDR 窗口、audio offload 和立体声混音配置。

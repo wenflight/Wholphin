@@ -853,21 +853,14 @@ class PlaybackViewModel
                                     switchResolution = prefs.resolutionSwitching,
                                 )
                                 if (preferences.appPreferences.lokSeriesCompatActive()) {
-                                    // Only plain HDR10/HDR10+ is corrupted by the Hi3751 display
-                                    // path. Dolby Vision already plays correctly on this TV, so keep
-                                    // its HDR window instead of forcing every HDR format to SDR.
-                                    val forceSdrWindow =
-                                        stream.videoRangeType == VideoRangeType.HDR10 ||
-                                            stream.videoRangeType == VideoRangeType.HDR10_PLUS
-                                    val useHdrWindow =
-                                        stream.videoRangeType?.isHdrOrDolbyVision == true &&
-                                            !forceSdrWindow
+                                    // LOK-350 has no native Dolby Vision display support and
+                                    // Hi3751 corrupts HDR windows, so enforce an SDR window for all
+                                    // HDR10/HDR10+/Profile 8 tracks.
                                     Timber.i(
-                                        "LOK HDR compat: rangeType=%s, hdrWindow=%s",
+                                        "LOK HDR compat: rangeType=%s, hdrWindow=false (SDR window enforced)",
                                         stream.videoRangeType,
-                                        useHdrWindow,
                                     )
-                                    setHdrColorMode(useHdrWindow)
+                                    setHdrColorMode(false)
                                 }
                             }
                     }
@@ -1852,21 +1845,3 @@ class PlaybackViewModel
             }
         }
     }
-
-/** Whether this range type needs an HDR window to render correctly */
-private val VideoRangeType?.isHdrOrDolbyVision: Boolean
-    get() =
-        when (this) {
-            VideoRangeType.HDR10,
-            VideoRangeType.HDR10_PLUS,
-            VideoRangeType.HLG,
-            VideoRangeType.DOVI,
-            VideoRangeType.DOVI_WITH_HDR10,
-            VideoRangeType.DOVI_WITH_HDR10_PLUS,
-            VideoRangeType.DOVI_WITH_HLG,
-            VideoRangeType.DOVI_WITH_EL,
-            VideoRangeType.DOVI_WITH_ELHDR10_PLUS,
-            -> true
-
-            else -> false
-        }

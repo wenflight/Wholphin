@@ -278,8 +278,10 @@ message ExperimentalPreferences {
   // Honor/HiSilicon TV workarounds: hand playback that the platform cannot decode to an
   // installed external player (MX Player, VLC, ...) instead of asking the server to transcode
   bool disable_external_player_fallback = 9;
-  // Honor/HiSilicon TV workarounds: strip HDR ColorInfo from HEVC MediaFormat before configure()
-  bool strip_lok_hevc_color_info = 10;
+  // Honor/HiSilicon TV workarounds: deprecated opt-in flag superseded by keep_lok_hdr_color_info
+  bool strip_lok_hevc_color_info = 10 [deprecated = true];
+  // Honor/HiSilicon TV workarounds: keep HDR ColorInfo instead of stripping it by default
+  bool keep_lok_hdr_color_info = 11;
 }
 
 message AppPreferences {

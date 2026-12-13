@@ -152,8 +152,7 @@ class PlayerFactory
                                 }
                             }
                         val stripHevcColorInfo =
-                            lokSeriesCompat &&
-                                (appPreferences.experimentalPreferences.get { stripLokHevcColorInfo } ?: false)
+                            lokSeriesCompat && !appPreferences.experimentalPreferences.keepLokHdrColorInfo
                         if (lokSeriesCompat) {
                             runCatching {
                                 val ffmpegLib = Class.forName("androidx.media3.decoder.ffmpeg.FfmpegLibrary")
@@ -167,13 +166,13 @@ class PlayerFactory
                         val dataSourceFactory = DefaultDataSource.Factory(context)
                         val extractorsFactory = createExtractorsFactory()
 
-                        // Applied outermost so that a profile 7 track is advertised as 8.1 and
-                        // optional LOK HEVC ColorInfo stripping runs regardless of extractor type
+                        // Applied outermost so that LOK HDR ColorInfo stripping/DV Profile 8
+                        // downgrade runs before any Profile 7 conversion regardless of extractor type
                         fun ExtractorsFactory.forLokAndDolbyVision(): ExtractorsFactory {
                             var wrapped =
-                                if (convertDolbyVisionProfile7) DolbyVisionProfile7ExtractorsFactory(this) else this
-                            if (stripHevcColorInfo) {
-                                wrapped = HevcColorInfoStripExtractorsFactory(wrapped)
+                                if (stripHevcColorInfo) HevcColorInfoStripExtractorsFactory(this) else this
+                            if (convertDolbyVisionProfile7) {
+                                wrapped = DolbyVisionProfile7ExtractorsFactory(wrapped)
                             }
                             return wrapped
                         }
